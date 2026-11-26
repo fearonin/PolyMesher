@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+
+# Virtual environment
+venv/
+.venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# App user data — regenerated on first run
+config_tree.json
+global_db.json
+*/db.json
+*/*/db.json
+*.tsv
+*.tsv.tmp
+*.json.tmp
+
+# Backups
+polymesher_backup_*.json
