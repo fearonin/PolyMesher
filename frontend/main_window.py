@@ -12,10 +12,11 @@ from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QFileDialog, QGroupBox, QHBoxLayout,
     QInputDialog, QLabel, QMainWindow, QMessageBox, QPushButton,
     QRadioButton, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
-    QWidget,
+    QWidget, QMenu
 )
 
 from backend.service import PolyMesherService
+from frontend.dialogs import ExportDialog, ImportDialog
 
 APP_NAME = "PolyMesher"
 
@@ -65,6 +66,16 @@ class PolyMesherWindow(QMainWindow):
         add_src.clicked.connect(self._on_add_source)
         top_layout.addWidget(add_src)
 
+        import_btn = QPushButton("📥 Import Data")
+        import_btn.setStyleSheet(f"background-color: #8e44ad; {btn_style}")
+        import_btn.clicked.connect(self._on_import)
+        top_layout.addWidget(import_btn)
+        
+        export_btn = QPushButton("📤 Export Data")
+        export_btn.setStyleSheet(f"background-color: #16a085; {btn_style}")
+        export_btn.clicked.connect(self._on_export)
+        top_layout.addWidget(export_btn)        
+
         top_layout.addStretch()
 
         del_btn = QPushButton("🗑️ Delete Selected")
@@ -96,6 +107,9 @@ class PolyMesherWindow(QMainWindow):
         left_layout.addWidget(self.tree)
 
         main_layout.addWidget(left)
+
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._on_tree_context_menu)
 
         # Right: status, filter, text, button
         right = QWidget()
@@ -147,13 +161,13 @@ class PolyMesherWindow(QMainWindow):
         export_action = QAction("💾 Export Database...", self)
         export_action.setShortcut(QKeySequence("Ctrl+E"))
         export_action.setStatusTip("Export all databases to one JSON file")
-        export_action.triggered.connect(self._on_export_database)
+        export_action.triggered.connect(self._on_export)
         file_menu.addAction(export_action)
 
         import_action = QAction("📂 Import Database...", self)
         import_action.setShortcut(QKeySequence("Ctrl+I"))
         import_action.setStatusTip("Import a previously exported database file")
-        import_action.triggered.connect(self._on_import_database)
+        import_action.triggered.connect(self._on_import)
         file_menu.addAction(import_action)
 
         file_menu.addSeparator()
@@ -259,32 +273,120 @@ class PolyMesherWindow(QMainWindow):
         lang, src = data.get("lang", ""), data.get("src", "")
         if not lang:
             return
+
         if src:
-            ok = QMessageBox.question(
-                self, "Confirm", f"Delete source [{src}] from [{lang}]?"
-            ) == QMessageBox.Yes
-            if not ok:
+            folder = self.service.paths.category_dir(lang, src)
+            msg = (
+                f"Delete source [{src}] from [{lang}]?\n\n"
+                f"This will permanently delete:\n"
+                f"• the tree entry\n"
+                f"• the folder on disk, including db.json and all .tsv files:\n"
+                f"  {folder}"
+            )
+            if QMessageBox.question(self, "Confirm", msg) != QMessageBox.Yes:
                 return
             try:
                 self.service.delete_source(lang, src)
             except Exception as exc:
-                QMessageBox.warning(self, "Warning", str(exc))
+                QMessageBox.critical(self, "Delete Failed", str(exc))
                 return
         else:
-            ok = QMessageBox.question(
-                self, "Confirm",
-                f"Delete language [{lang}] and all its subcategories?"
-            ) == QMessageBox.Yes
-            if not ok:
+            folder = self.service.paths.language_dir(lang)
+            msg = (
+                f"Delete language [{lang}] and ALL its subcategories?\n\n"
+                f"This will permanently delete:\n"
+                f"• the tree entry and every source under it\n"
+                f"• the folder on disk, including all databases and .tsv files:\n"
+                f"  {folder}"
+            )
+            if QMessageBox.question(self, "Confirm", msg) != QMessageBox.Yes:
                 return
             try:
                 self.service.delete_language(lang)
             except Exception as exc:
-                QMessageBox.warning(self, "Warning", str(exc))
+                QMessageBox.critical(self, "Delete Failed", str(exc))
                 return
+
         self._refresh_tree()
         self._reset_active()
 
+    def _on_tree_context_menu(self, pos) -> None:
+        item = self.tree.itemAt(pos)
+        if not item:
+            return
+        data = item.data(0, Qt.UserRole) or {}
+        lang = data.get("lang", "")
+        if not lang:
+            return
+        src = data.get("src", "")
+
+        self.tree.setCurrentItem(item)
+
+        menu = QMenu(self)
+        rename_action = menu.addAction("✏️ Rename")
+        menu.addSeparator()
+        delete_action = menu.addAction("🗑️ Delete")
+
+        chosen = menu.exec(self.tree.viewport().mapToGlobal(pos))
+        if chosen is rename_action:
+            self._on_rename(lang, src)
+        elif chosen is delete_action:
+            self._on_delete()
+
+    def _on_rename(self, lang: str, src: str) -> None:
+        if src:
+            title = f"Rename source '{src}'"
+            prompt = f"New name for source '{src}' in '{lang}':"
+            current = src
+        else:
+            title = f"Rename language '{lang}'"
+            prompt = f"New name for language '{lang}':"
+            current = lang
+
+        new_name, ok = QInputDialog.getText(self, title, prompt, text=current)
+        if not ok or not new_name.strip():
+            return
+        if new_name.strip() == current:
+            return
+
+        try:
+            if src:
+                actual = self.service.rename_source(lang, src, new_name)
+                if self.active_lang == lang and self.active_source == src:
+                    self.active_source = actual
+                    self.status_label.setText(f"Active Path: {lang} ➔ {actual}")
+            else:
+                actual = self.service.rename_language(lang, new_name)
+                if self.active_lang == lang:
+                    self.active_lang = actual
+                    if self.active_source:
+                        self.status_label.setText(
+                            f"Active Path: {actual} ➔ {self.active_source}"
+                        )
+        except Exception as exc:
+            QMessageBox.critical(self, "Rename Failed", str(exc))
+            return
+
+        self._refresh_tree()
+        self._select_item(lang if src else actual, actual if src else "")
+        self.statusBar().showMessage(f"Renamed to '{actual}'")
+
+    def _select_item(self, lang: str, src: str = "") -> None:
+        """Programmatically re-select the renamed tree item."""
+        for i in range(self.tree.topLevelItemCount()):
+            top = self.tree.topLevelItem(i)
+            top_data = top.data(0, Qt.UserRole) or {}
+            if top_data.get("lang") != lang:
+                continue
+            if not src:
+                self.tree.setCurrentItem(top)
+                return
+            for j in range(top.childCount()):
+                child = top.child(j)
+                child_data = child.data(0, Qt.UserRole) or {}
+                if child_data.get("src") == src:
+                    self.tree.setCurrentItem(child)
+                    return
     # ==================================================================
     # TSV export
     # ==================================================================
@@ -323,80 +425,16 @@ class PolyMesherWindow(QMainWindow):
     # ==================================================================
     # Database backup / restore
     # ==================================================================
-    def _on_export_database(self) -> None:
-        default_name = (
-            f"{APP_NAME.lower()}_backup_"
-            f"{datetime.now().strftime('%Y-%m-%d')}.json"
-        )
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Export Database", default_name, "JSON files (*.json)"
-        )
-        if not path:
-            return
-        try:
-            stats = self.service.export_database(path)
-        except Exception as exc:
-            QMessageBox.critical(self, "Export Failed", str(exc))
-            return
-        QMessageBox.information(
-            self, "Export Complete",
-            f"Database exported to:\n{path}\n\n"
-            f"Languages: {stats.languages}\n"
-            f"Categories: {stats.categories}\n"
-            f"Category words: {stats.category_words}\n"
-            f"Global words: {stats.global_words}",
-        )
-
-    def _on_import_database(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Import Database", "", "JSON files (*.json)"
-        )
-        if not path:
-            return
-        try:
-            info = self.service.inspect_backup(path)
-        except Exception as exc:
-            QMessageBox.critical(self, "Import Failed", str(exc))
-            return
-
-        dlg = QMessageBox(self)
-        dlg.setWindowTitle("Import Mode")
-        dlg.setIcon(QMessageBox.Question)
-        dlg.setText("How should the imported data be applied?")
-        dlg.setInformativeText(
-            f"File contains:\n"
-            f"• {info.languages} language(s)\n"
-            f"• {info.categories} category DB(s)\n"
-            f"• {info.category_words} category word(s)\n"
-            f"• {info.global_words} global word(s)\n\n"
-            f"Merge: add new words to existing databases.\n"
-            f"Replace All: wipe current config & databases first."
-        )
-        merge_btn = dlg.addButton("Merge", QMessageBox.AcceptRole)
-        replace_btn = dlg.addButton("Replace All", QMessageBox.DestructiveRole)
-        cancel_btn = dlg.addButton(QMessageBox.Cancel)
+    def _on_import(self) -> None:
+        dlg = ImportDialog(self.service, self)
+        if dlg.exec():
+            self._refresh_tree()
+            self._reset_active()
+            self.statusBar().showMessage("Data imported")
+    
+    def _on_export(self) -> None:
+        dlg = ExportDialog(self.service, self)
         dlg.exec()
-
-        clicked = dlg.clickedButton()
-        if clicked is cancel_btn or clicked is None:
-            return
-        replace = clicked is replace_btn
-
-        try:
-            stats = self.service.import_database(path, replace)
-        except Exception as exc:
-            QMessageBox.critical(self, "Import Failed", str(exc))
-            return
-
-        self._refresh_tree()
-        self._reset_active()
-        QMessageBox.information(
-            self, "Import Complete",
-            f"Imported from:\n{path}\n\n"
-            f"Mode: {'Replace All' if replace else 'Merge'}\n"
-            f"Languages: {stats.languages}\n"
-            f"Categories: {stats.categories}",
-        )
 
     # ==================================================================
     # About
