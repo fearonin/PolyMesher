@@ -1,32 +1,26 @@
-"""
-PolyMesher — PySide6 frontend.
-All UI lives here; all business logic comes from PolyMesherService.
-"""
-
 import os
+import ctypes
+import sys
 from datetime import datetime
-
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QActionGroup, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QGuiApplication, QPalette
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QFileDialog, QGroupBox, QHBoxLayout,
-    QInputDialog, QLabel, QMainWindow, QMessageBox, QPushButton,
-    QRadioButton, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
-    QWidget, QMenu
+    QApplication, QButtonGroup, QComboBox, QFileDialog, QGroupBox, QHBoxLayout,
+    QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox, QPushButton,
+    QRadioButton, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
-
 from backend.service import PolyMesherService
-from frontend.dialogs import ExportDialog, ImportDialog
+from frontend.dialogs import ExportDialog, ImportDialog, ManageSpacesDialog
 from frontend.theme import ThemeManager
 
 APP_NAME = "PolyMesher"
-
 
 class PolyMesherWindow(QMainWindow):
     def __init__(self, service: PolyMesherService):
         super().__init__()
         self.service = service
-        self.active_lang = ""
+        self.active_space = ""
+        self.active_cat = ""
         self.active_source = ""
 
         self.theme_manager = ThemeManager(QApplication.instance())
@@ -37,11 +31,38 @@ class PolyMesherWindow(QMainWindow):
 
         self._build_ui()
         self._build_menu()
-        self._refresh_tree()
+        self._refresh_space_selector()
 
-    # ==================================================================
-    # UI construction
-    # ==================================================================
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._apply_titlebar_color()
+
+    def _apply_titlebar_color(self) -> None:
+        """Applies dark title bar on Windows 10/11 if the theme is dark."""
+        if sys.platform != "win32":
+            return
+        try:
+            hwnd = int(self.winId())
+            mode = self.service.settings.get("theme", "system")
+            is_dark = False
+            if mode == "dark":
+                is_dark = True
+            elif mode == "system":
+                try:
+                    if hasattr(QGuiApplication.styleHints(), "colorScheme"):
+                        is_dark = QGuiApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark
+                except Exception:
+                    is_dark = QGuiApplication.palette().color(QPalette.Window).lightness() < 128
+
+            value = ctypes.c_int(1 if is_dark else 0)
+            # DWMWA_USE_IMMERSIVE_DARK_MODE = 20 (Windows 11) or 19 (Windows 10)
+            for attr in (20, 19):
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    hwnd, attr, ctypes.byref(value), ctypes.sizeof(value)
+                )
+        except Exception:
+            pass
+
     def _build_ui(self) -> None:
         central = QWidget()
         self.setCentralWidget(central)
@@ -49,74 +70,65 @@ class PolyMesherWindow(QMainWindow):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        # Top action bar
         top_bar = QWidget()
         top_bar.setStyleSheet("background-color: #34495e;")
         top_layout = QHBoxLayout(top_bar)
         top_layout.setContentsMargins(10, 8, 10, 8)
         top_layout.setSpacing(8)
-        btn_style = (
-            "color: white; font-weight: bold; padding: 6px 14px;"
-            " border: none; border-radius: 3px;"
-        )
+        btn_style = "color: white; font-weight: bold; padding: 6px 14px; border: none; border-radius: 3px;"
 
-        add_lang = QPushButton("🌐 Add Language")
-        add_lang.setStyleSheet(f"background-color: #2ecc71; {btn_style}")
-        add_lang.clicked.connect(self._on_add_language)
-        top_layout.addWidget(add_lang)
+        add_cat_btn = QPushButton("📁 Add Category")
+        add_cat_btn.setStyleSheet(f"background-color: #2ecc71; {btn_style}")
+        add_cat_btn.clicked.connect(self._on_add_category)
+        top_layout.addWidget(add_cat_btn)
 
-        add_src = QPushButton("➕ Add Source/Subcategory")
-        add_src.setStyleSheet(f"background-color: #3498db; {btn_style}")
-        add_src.clicked.connect(self._on_add_source)
-        top_layout.addWidget(add_src)
+        add_src_btn = QPushButton("➕ Add Source")
+        add_src_btn.setStyleSheet(f"background-color: #3498db; {btn_style}")
+        add_src_btn.clicked.connect(self._on_add_source)
+        top_layout.addWidget(add_src_btn)
 
         import_btn = QPushButton("📥 Import Data")
         import_btn.setStyleSheet(f"background-color: #8e44ad; {btn_style}")
         import_btn.clicked.connect(self._on_import)
         top_layout.addWidget(import_btn)
-        
+
         export_btn = QPushButton("📤 Export Data")
         export_btn.setStyleSheet(f"background-color: #16a085; {btn_style}")
         export_btn.clicked.connect(self._on_export)
-        top_layout.addWidget(export_btn)        
+        top_layout.addWidget(export_btn)
 
         top_layout.addStretch()
-
         outer.addWidget(top_bar)
 
-        # Main area
         main = QWidget()
         main_layout = QHBoxLayout(main)
         main_layout.setContentsMargins(10, 10, 10, 10)
         main_layout.setSpacing(10)
 
-        # Left: tree
         left = QWidget()
         left.setFixedWidth(280)
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
 
-        lbl = QLabel("Language Tree:")
-        lbl.setStyleSheet("font-weight: bold;")
-        left_layout.addWidget(lbl)
+        self.space_combo = QComboBox()
+        self.space_combo.setStyleSheet("font-weight: bold; padding: 4px;")
+        self.space_combo.currentIndexChanged.connect(self._on_space_changed)
+        left_layout.addWidget(self.space_combo)
 
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
         self.tree.itemSelectionChanged.connect(self._on_tree_select)
-        left_layout.addWidget(self.tree)
-
-        main_layout.addWidget(left)
-
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._on_tree_context_menu)
+        left_layout.addWidget(self.tree)
+        main_layout.addWidget(left)
 
-        # Right: status, filter, text, button
         right = QWidget()
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(8)
 
-        self.status_label = QLabel("Select a Source from the tree on the left...")
+        self.status_label = QLabel("Select a Source from the tree...")
         self.status_label.setStyleSheet("font-weight: bold; color: #2c3e50;")
         right_layout.addWidget(self.status_label)
 
@@ -136,9 +148,7 @@ class PolyMesherWindow(QMainWindow):
         self.text_area = QTextEdit()
         self.text_area.setAcceptRichText(False)
         self.text_area.setLineWrapMode(QTextEdit.NoWrap)
-        self.text_area.setPlaceholderText(
-            "Paste 5-field lines here (word<TAB>translation<TAB>...)..."
-        )
+        self.text_area.setPlaceholderText("Paste lines here...")
         right_layout.addWidget(self.text_area, stretch=1)
 
         self.generate_btn = QPushButton("GENERATE TXT FILE FOR SELECTED SOURCE")
@@ -149,316 +159,223 @@ class PolyMesherWindow(QMainWindow):
 
         main_layout.addWidget(right, stretch=1)
         outer.addWidget(main, stretch=1)
-
         self.statusBar().showMessage("Ready")
 
     def _build_menu(self) -> None:
         menubar = self.menuBar()
-
         file_menu = menubar.addMenu("&File")
+
+        manage_spaces = QAction("⚙️ Manage Spaces...", self)
+        manage_spaces.triggered.connect(self._on_manage_spaces)
+        file_menu.addAction(manage_spaces)
+        file_menu.addSeparator()
 
         export_action = QAction("💾 Export Database...", self)
         export_action.setShortcut(QKeySequence("Ctrl+E"))
-        export_action.setStatusTip("Export all databases to one JSON file")
         export_action.triggered.connect(self._on_export)
         file_menu.addAction(export_action)
 
         import_action = QAction("📂 Import Database...", self)
         import_action.setShortcut(QKeySequence("Ctrl+I"))
-        import_action.setStatusTip("Import a previously exported database file")
         import_action.triggered.connect(self._on_import)
         file_menu.addAction(import_action)
 
         file_menu.addSeparator()
 
+        # --- Theme Menu ---
         theme_menu = file_menu.addMenu("🎨 Theme")
         self.theme_group = QActionGroup(self)
         self.theme_group.setExclusive(True)
-
         current_theme = self.service.settings.get("theme", "system")
-        for label, key in (
-            ("System default", "system"),
-            ("Light", "light"),
-            ("Dark", "dark"),
-        ):
+        for label, key in (("System default", "system"), ("Light", "light"), ("Dark", "dark")):
             act = QAction(label, self, checkable=True)
             act.setData(key)
-            act.triggered.connect(
-                lambda checked=False, k=key: self._on_change_theme(k)
-            )
+            act.triggered.connect(lambda checked=False, k=key: self._on_change_theme(k))
             self.theme_group.addAction(act)
             theme_menu.addAction(act)
-            if current_theme == key:
-                act.setChecked(True)
+            if current_theme == key: act.setChecked(True)
 
-    # ==================================================================
-    # Tree rendering & selection
-    # ==================================================================
-    def _refresh_tree(self) -> None:
+        file_menu.addSeparator()
+
+        # --- Exit Button (at the very bottom) ---
+        exit_action = QAction("Exit", self)
+        exit_action.setShortcut(QKeySequence("Ctrl+Q"))
+        exit_action.triggered.connect(self.close)
+        file_menu.addAction(exit_action)
+
+        help_menu = menubar.addMenu("&Help")
+        about_action = QAction(f"About {APP_NAME}", self)
+        about_action.triggered.connect(self._on_about)
+        help_menu.addAction(about_action)
+
+    def _refresh_space_selector(self):
+        current = self.space_combo.currentText()
+        self.space_combo.blockSignals(True)
+        self.space_combo.clear()
+        tree = self.service.get_tree()
+        for space in tree.keys(): self.space_combo.addItem(space)
+        if current in tree: self.space_combo.setCurrentText(current)
+        self.space_combo.blockSignals(False)
+        self._refresh_tree()
+
+    def _on_space_changed(self):
+        self._reset_active()
+        self._refresh_tree()
+
+    def _get_current_space(self):
+        return self.space_combo.currentText()
+
+    def _refresh_tree(self):
         self.tree.clear()
-        for lang, sources in self.service.get_tree().items():
-            lang_item = QTreeWidgetItem([f"🌐 {lang}"])
-            lang_item.setData(0, Qt.UserRole, {"lang": lang, "src": ""})
-            self.tree.addTopLevelItem(lang_item)
+        space = self._get_current_space()
+        tree = self.service.get_tree()
+        if not space or space not in tree: return
+        for cat, sources in tree[space].items():
+            cat_item = QTreeWidgetItem([f"📁 {cat}"])
+            cat_item.setData(0, Qt.UserRole, {"space": space, "cat": cat, "src": ""})
+            self.tree.addTopLevelItem(cat_item)
             for src in sources:
                 src_item = QTreeWidgetItem([f"📄 {src}"])
-                src_item.setData(0, Qt.UserRole, {"lang": lang, "src": src})
-                lang_item.addChild(src_item)
-            lang_item.setExpanded(True)
+                src_item.setData(0, Qt.UserRole, {"space": space, "cat": cat, "src": src})
+                cat_item.addChild(src_item)
+            cat_item.setExpanded(True)
 
     def _selected(self) -> dict:
         items = self.tree.selectedItems()
-        if not items:
-            return {}
+        if not items: return {}
         return items[0].data(0, Qt.UserRole) or {}
 
     def _on_tree_select(self) -> None:
         data = self._selected()
-        lang, src = data.get("lang", ""), data.get("src", "")
-        if lang and src:
-            self.active_lang, self.active_source = lang, src
-            self.status_label.setText(f"Active Path: {lang} ➔ {src}")
+        space, cat, src = data.get("space", ""), data.get("cat", ""), data.get("src", "")
+        if space and cat and src:
+            self.active_space, self.active_cat, self.active_source = space, cat, src
+            self.status_label.setText(f"Active Path: {space} ➔ {cat} ➔ {src}")
             self.status_label.setStyleSheet("font-weight: bold; color: #27ae60;")
             self.generate_btn.setEnabled(True)
-            self.generate_btn.setStyleSheet(
-                "font-weight: bold; padding: 12px;"
-                " background-color: #3498db; color: white; border: none;"
-            )
+            self.generate_btn.setStyleSheet("font-weight: bold; padding: 12px; background-color: #3498db; color: white; border: none;")
         else:
             self._reset_active()
 
     def _reset_active(self) -> None:
-        self.active_lang = ""
-        self.active_source = ""
-        self.status_label.setText("Select a Source from the tree on the left...")
+        self.active_space = self.active_cat = self.active_source = ""
+        self.status_label.setText("Select a Source from the tree...")
         self.status_label.setStyleSheet("font-weight: bold; color: #2c3e50;")
         self.generate_btn.setEnabled(False)
         self.generate_btn.setStyleSheet("font-weight: bold; padding: 12px;")
 
-    # ==================================================================
-    # Tree actions
-    # ==================================================================
-    def _on_add_language(self) -> None:
-        name, ok = QInputDialog.getText(
-            self, "New Language",
-            "Enter Language name (e.g., Chinese, Korean):"
-        )
-        if not ok or not name.strip():
+    def _on_add_category(self) -> None:
+        space = self._get_current_space()
+        if not space:
+            QMessageBox.warning(self, "Warning", "Create a Space first.")
             return
-        try:
-            self.service.add_language(name)
-        except Exception as exc:
-            QMessageBox.warning(self, "Warning", str(exc))
-            return
+        name, ok = QInputDialog.getText(self, "New Category", f"Enter Category name for [{space}]:")
+        if not ok or not name.strip(): return
+        try: self.service.add_category(space, name)
+        except Exception as exc: QMessageBox.warning(self, "Warning", str(exc)); return
         self._refresh_tree()
 
     def _on_add_source(self) -> None:
         data = self._selected()
-        lang = data.get("lang", "")
-        if not lang:
-            QMessageBox.warning(
-                self, "Warning", "Select a Language node in the tree first!"
-            )
+        space, cat, src = data.get("space", ""), data.get("cat", ""), data.get("src", "")
+        if not (space and cat):
+            QMessageBox.warning(self, "Warning", "Select a Category node first!")
             return
-        if data.get("src"):
-            QMessageBox.warning(
-                self, "Warning", "Select the root Language node, not a subcategory!"
-            )
+        if src:
+            QMessageBox.warning(self, "Warning", "Select the root Category, not a source!")
             return
-        name, ok = QInputDialog.getText(
-            self, "New Source", f"Add Subcategory/Source for [{lang}]:"
-        )
-        if not ok or not name.strip():
-            return
-        try:
-            self.service.add_source(lang, name)
-        except Exception as exc:
-            QMessageBox.warning(self, "Warning", str(exc))
-            return
+        name, ok = QInputDialog.getText(self, "New Source", f"Add Source for [{space} / {cat}]:")
+        if not ok or not name.strip(): return
+        try: self.service.add_source(space, cat, name)
+        except Exception as exc: QMessageBox.warning(self, "Warning", str(exc)); return
         self._refresh_tree()
 
     def _on_delete(self) -> None:
         data = self._selected()
-        lang, src = data.get("lang", ""), data.get("src", "")
-        if not lang:
-            return
-
+        space, cat, src = data.get("space"), data.get("cat"), data.get("src")
+        if not space or not cat: return
         if src:
-            folder = self.service.paths.category_dir(lang, src)
-            msg = (
-                f"Delete source [{src}] from [{lang}]?\n\n"
-                f"This will permanently delete:\n"
-                f"• the tree entry\n"
-                f"• the folder on disk, including db.json and all .txt files:\n"
-                f"  {folder}"
-            )
-            if QMessageBox.question(self, "Confirm", msg) != QMessageBox.Yes:
-                return
-            try:
-                self.service.delete_source(lang, src)
-            except Exception as exc:
-                QMessageBox.critical(self, "Delete Failed", str(exc))
-                return
+            folder = self.service.paths.source_dir(space, cat, src)
+            msg = f"Delete source [{src}] from [{space} / {cat}]?\n\nFolder: {folder}"
+            if QMessageBox.question(self, "Confirm", msg) != QMessageBox.Yes: return
+            try: self.service.delete_source(space, cat, src)
+            except Exception as exc: QMessageBox.critical(self, "Error", str(exc)); return
         else:
-            folder = self.service.paths.language_dir(lang)
-            msg = (
-                f"Delete language [{lang}] and ALL its subcategories?\n\n"
-                f"This will permanently delete:\n"
-                f"• the tree entry and every source under it\n"
-                f"• the folder on disk, including all databases and .tsv files:\n"
-                f"  {folder}"
-            )
-            if QMessageBox.question(self, "Confirm", msg) != QMessageBox.Yes:
-                return
-            try:
-                self.service.delete_language(lang)
-            except Exception as exc:
-                QMessageBox.critical(self, "Delete Failed", str(exc))
-                return
-
+            folder = self.service.paths.category_dir(space, cat)
+            msg = f"Delete category [{cat}] from [{space}] and ALL its sources?\n\nFolder: {folder}"
+            if QMessageBox.question(self, "Confirm", msg) != QMessageBox.Yes: return
+            try: self.service.delete_category(space, cat)
+            except Exception as exc: QMessageBox.critical(self, "Error", str(exc)); return
         self._refresh_tree()
         self._reset_active()
 
     def _on_tree_context_menu(self, pos) -> None:
         item = self.tree.itemAt(pos)
-        if not item:
-            return
+        if not item: return
         data = item.data(0, Qt.UserRole) or {}
-        lang = data.get("lang", "")
-        if not lang:
-            return
-        src = data.get("src", "")
-
+        space, cat, src = data.get("space", ""), data.get("cat", ""), data.get("src", "")
+        if not (space and cat): return
         self.tree.setCurrentItem(item)
 
         menu = QMenu(self)
         rename_action = menu.addAction("✏️ Rename")
         menu.addSeparator()
         delete_action = menu.addAction("🗑️ Delete")
-
         chosen = menu.exec(self.tree.viewport().mapToGlobal(pos))
-        if chosen is rename_action:
-            self._on_rename(lang, src)
-        elif chosen is delete_action:
-            self._on_delete()
+        if chosen is rename_action: self._on_rename(space, cat, src)
+        elif chosen is delete_action: self._on_delete()
 
-    def _on_rename(self, lang: str, src: str) -> None:
+    def _on_rename(self, space: str, cat: str, src: str) -> None:
         if src:
-            title = f"Rename source '{src}'"
-            prompt = f"New name for source '{src}' in '{lang}':"
-            current = src
+            title, prompt, current = f"Rename source '{src}'", f"New name for source '{src}':", src
         else:
-            title = f"Rename language '{lang}'"
-            prompt = f"New name for language '{lang}':"
-            current = lang
-
+            title, prompt, current = f"Rename category '{cat}'", f"New name for category '{cat}':", cat
         new_name, ok = QInputDialog.getText(self, title, prompt, text=current)
-        if not ok or not new_name.strip():
-            return
-        if new_name.strip() == current:
-            return
-
+        if not ok or not new_name.strip() or new_name.strip() == current: return
         try:
-            if src:
-                actual = self.service.rename_source(lang, src, new_name)
-                if self.active_lang == lang and self.active_source == src:
-                    self.active_source = actual
-                    self.status_label.setText(f"Active Path: {lang} ➔ {actual}")
-            else:
-                actual = self.service.rename_language(lang, new_name)
-                if self.active_lang == lang:
-                    self.active_lang = actual
-                    if self.active_source:
-                        self.status_label.setText(
-                            f"Active Path: {actual} ➔ {self.active_source}"
-                        )
+            if src: self.service.rename_source(space, cat, src, new_name)
+            else: self.service.rename_category(space, cat, new_name)
         except Exception as exc:
-            QMessageBox.critical(self, "Rename Failed", str(exc))
-            return
-
+            QMessageBox.critical(self, "Rename Failed", str(exc)); return
         self._refresh_tree()
-        self._select_item(lang if src else actual, actual if src else "")
-        self.statusBar().showMessage(f"Renamed to '{actual}'")
 
-    def _select_item(self, lang: str, src: str = "") -> None:
-        """Programmatically re-select the renamed tree item."""
-        for i in range(self.tree.topLevelItemCount()):
-            top = self.tree.topLevelItem(i)
-            top_data = top.data(0, Qt.UserRole) or {}
-            if top_data.get("lang") != lang:
-                continue
-            if not src:
-                self.tree.setCurrentItem(top)
-                return
-            for j in range(top.childCount()):
-                child = top.child(j)
-                child_data = child.data(0, Qt.UserRole) or {}
-                if child_data.get("src") == src:
-                    self.tree.setCurrentItem(child)
-                    return
-    # ==================================================================
-    # TSV export
-    # ==================================================================
     def _on_generate(self) -> None:
-        if not (self.active_lang and self.active_source):
+        if not (self.active_space and self.active_cat and self.active_source):
             QMessageBox.warning(self, "Warning", "Select a source first!")
             return
-        if self.radio_global.isChecked():
-            mode = "global"
-        elif self.radio_category.isChecked():
-            mode = "category"
-        else:
-            mode = "none"
+        mode = "global" if self.radio_global.isChecked() else ("category" if self.radio_category.isChecked() else "none")
         text = self.text_area.toPlainText()
         try:
-            result = self.service.generate_tsv(
-                self.active_lang, self.active_source, text, mode
-            )
+            result = self.service.generate_tsv(self.active_space, self.active_cat, self.active_source, text, mode)
         except Exception as exc:
-            QMessageBox.critical(self, "Error", str(exc))
-            return
-
+            QMessageBox.critical(self, "Error", str(exc)); return
         rel = os.path.relpath(result.file_path, self.service.paths.base_dir)
         msg = f"Added: {result.added} new word(s)"
-        if result.skipped:
-            msg += f"\nSkipped: {result.skipped} duplicate(s)"
-        QMessageBox.information(
-            self, "Export Successful!",
-            f"Language: {self.active_lang}\n"
-            f"Source: {self.active_source}\n"
-            f"Format: 5 fields - Universal Polyglot Style\n"
-            f"{msg}\n\nFile saved to:\n.{os.sep}{rel}",
-        )
+        if result.skipped: msg += f"\nSkipped: {result.skipped} duplicate(s)"
+        QMessageBox.information(self, "Export Successful!", f"Path: {self.active_space} ➔ {self.active_cat} ➔ {self.active_source}\n{msg}\n\nFile saved to:\n.{os.sep}{rel}")
         self.text_area.clear()
 
-    # ==================================================================
-    # Database backup / restore
-    # ==================================================================
+    def _on_manage_spaces(self):
+        dlg = ManageSpacesDialog(self.service, self)
+        dlg.exec()
+        self._refresh_space_selector()
+
     def _on_import(self) -> None:
         dlg = ImportDialog(self.service, self)
         if dlg.exec():
-            self._refresh_tree()
+            self._refresh_space_selector()
             self._reset_active()
             self.statusBar().showMessage("Data imported")
-    
+
     def _on_export(self) -> None:
         dlg = ExportDialog(self.service, self)
         dlg.exec()
 
-    # ==================================================================
-    # About
-    # ==================================================================
-    def _on_about(self) -> None:
-        QMessageBox.about(
-            self, f"About {APP_NAME}",
-            f"<h2>{APP_NAME}</h2>"
-            "<p>Language learning vocabulary manager.</p>"
-            "<p>Exports Anki-compatible 5-field .tsv files with "
-            "per-category or global duplicate filtering.</p>"
-            "<p>Database backup/restore is available from the File menu.</p>",
-        )
-
     def _on_change_theme(self, mode: str) -> None:
         self.theme_manager.apply(mode)
         self.service.settings.set("theme", mode)
+        self._apply_titlebar_color()
         self.statusBar().showMessage(f"Theme: {mode}")
+
+    def _on_about(self) -> None:
+        QMessageBox.about(self, f"About {APP_NAME}", f"<h2>{APP_NAME}</h2><p>Vocabulary manager.</p>")
