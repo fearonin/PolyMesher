@@ -7,6 +7,7 @@ import shutil
 
 from .backup import BackupInfo, BackupStats, ExportStats, BackupManager
 from .config import ConfigManager
+from .settings import SettingsManager
 from .database import DatabaseManager
 from .exporter import ExportResult, TsvExporter
 from .storage import PathManager
@@ -17,6 +18,7 @@ class PolyMesherService:
         self.paths = PathManager(base_dir)
         self.config = ConfigManager(self.paths)
         self.database = DatabaseManager(self.paths)
+        self.settings = SettingsManager(self.paths)        
         self.exporter = TsvExporter(self.paths, self.database)
         self.backup = BackupManager(self.paths, self.config, self.database)
         self._tree = self.config.load()

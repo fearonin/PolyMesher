@@ -76,7 +76,7 @@ class TsvExporter:
                 self.database.save_category(lang, source, existing)
 
         today = datetime.now().strftime("%Y-%m-%d")
-        file_name = f"{source}_{today}_№{current_index}.tsv"
+        file_name = f"{source}_{today}_№{current_index}.txt"
         full_path = os.path.join(target_folder, file_name)
 
         with open(full_path, "w", encoding="utf-8") as f:
@@ -90,23 +90,24 @@ class TsvExporter:
     # ---- helpers ------------------------------------------------------
     @staticmethod
     def _next_index(folder: str, source: str) -> int:
-        pattern = os.path.join(folder, f"{source}_*_№*.tsv")
+        pattern = os.path.join(folder, f"{source}_*_№*.txt")
         numbers = []
         for fp in glob.glob(pattern):
             base = os.path.basename(fp)
             if "№" in base:
-                num_str = base.split("№")[-1].replace(".tsv", "")
+                num_str = base.split("№")[-1].replace(".txt", "")
                 if num_str.isdigit():
                     numbers.append(int(num_str))
         return (max(numbers) + 1) if numbers else 1
 
     @staticmethod
     def _cleanup_old(folder: str, source: str, keep: str) -> None:
-        pattern = os.path.join(folder, f"{source}_*_№*.tsv")
-        for fp in glob.glob(pattern):
-            if os.path.abspath(fp) == os.path.abspath(keep):
-                continue
-            try:
-                os.remove(fp)
-            except OSError:
-                pass  # keep going; next run will retry
+        for ext in ("txt", "tsv"):
+            pattern = os.path.join(folder, f"{source}_*_№*.{ext}")
+            for fp in glob.glob(pattern):
+                if os.path.abspath(fp) == os.path.abspath(keep):
+                    continue
+                try:
+                    os.remove(fp)
+                except OSError:
+                    pass

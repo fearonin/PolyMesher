@@ -7,7 +7,7 @@ import os
 from datetime import datetime
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QFileDialog, QGroupBox, QHBoxLayout,
     QInputDialog, QLabel, QMainWindow, QMessageBox, QPushButton,
@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from backend.service import PolyMesherService
 from frontend.dialogs import ExportDialog, ImportDialog
+from frontend.theme import ThemeManager
 
 APP_NAME = "PolyMesher"
 
@@ -27,6 +28,9 @@ class PolyMesherWindow(QMainWindow):
         self.service = service
         self.active_lang = ""
         self.active_source = ""
+
+        self.theme_manager = ThemeManager(QApplication.instance())
+        self.theme_manager.apply(service.settings.get("theme", "system"))
 
         self.setWindowTitle(APP_NAME)
         self.resize(950, 720)
@@ -77,11 +81,6 @@ class PolyMesherWindow(QMainWindow):
         top_layout.addWidget(export_btn)        
 
         top_layout.addStretch()
-
-        del_btn = QPushButton("🗑️ Delete Selected")
-        del_btn.setStyleSheet(f"background-color: #e74c3c; {btn_style}")
-        del_btn.clicked.connect(self._on_delete)
-        top_layout.addWidget(del_btn)
 
         outer.addWidget(top_bar)
 
@@ -142,7 +141,7 @@ class PolyMesherWindow(QMainWindow):
         )
         right_layout.addWidget(self.text_area, stretch=1)
 
-        self.generate_btn = QPushButton("GENERATE .TSV FILE FOR SELECTED SOURCE")
+        self.generate_btn = QPushButton("GENERATE TXT FILE FOR SELECTED SOURCE")
         self.generate_btn.setEnabled(False)
         self.generate_btn.setStyleSheet("font-weight: bold; padding: 12px;")
         self.generate_btn.clicked.connect(self._on_generate)
@@ -172,15 +171,25 @@ class PolyMesherWindow(QMainWindow):
 
         file_menu.addSeparator()
 
-        exit_action = QAction("Exit", self)
-        exit_action.setShortcut(QKeySequence("Ctrl+Q"))
-        exit_action.triggered.connect(self.close)
-        file_menu.addAction(exit_action)
+        theme_menu = file_menu.addMenu("🎨 Theme")
+        self.theme_group = QActionGroup(self)
+        self.theme_group.setExclusive(True)
 
-        help_menu = menubar.addMenu("&Help")
-        about_action = QAction(f"About {APP_NAME}", self)
-        about_action.triggered.connect(self._on_about)
-        help_menu.addAction(about_action)
+        current_theme = self.service.settings.get("theme", "system")
+        for label, key in (
+            ("System default", "system"),
+            ("Light", "light"),
+            ("Dark", "dark"),
+        ):
+            act = QAction(label, self, checkable=True)
+            act.setData(key)
+            act.triggered.connect(
+                lambda checked=False, k=key: self._on_change_theme(k)
+            )
+            self.theme_group.addAction(act)
+            theme_menu.addAction(act)
+            if current_theme == key:
+                act.setChecked(True)
 
     # ==================================================================
     # Tree rendering & selection
@@ -280,7 +289,7 @@ class PolyMesherWindow(QMainWindow):
                 f"Delete source [{src}] from [{lang}]?\n\n"
                 f"This will permanently delete:\n"
                 f"• the tree entry\n"
-                f"• the folder on disk, including db.json and all .tsv files:\n"
+                f"• the folder on disk, including db.json and all .txt files:\n"
                 f"  {folder}"
             )
             if QMessageBox.question(self, "Confirm", msg) != QMessageBox.Yes:
@@ -448,3 +457,8 @@ class PolyMesherWindow(QMainWindow):
             "per-category or global duplicate filtering.</p>"
             "<p>Database backup/restore is available from the File menu.</p>",
         )
+
+    def _on_change_theme(self, mode: str) -> None:
+        self.theme_manager.apply(mode)
+        self.service.settings.set("theme", mode)
+        self.statusBar().showMessage(f"Theme: {mode}")
