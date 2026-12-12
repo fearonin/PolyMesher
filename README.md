@@ -1,20 +1,3 @@
-## 📸 Screenshots
-
-**Main Workspace & Raw Text Editor**
-![Main UI](<a href="screenshots/main_ui.png" target="_blank">
-  <img src="screenshots/main_ui.png" alt="Card Editor" width="800">
-</a>)
-
-**Visual Card Editor (Catches Missing Tabs & Overflow)**
-![Card Editor](<a href="screenshots/card_editor.png" target="_blank">
-  <img src="screenshots/card_editor.png" alt="Card Editor" width="800">
-</a>)
-
-**Node-Based Note Type Linker**
-![Node Linker](<a href="screenshots/node_linker.png" target="_blank">
-  <img src="screenshots/node_linker.png" alt="Card Editor" width="800">
-</a>)
-
 # 🧩 PolyMesher
 
 **PolyMesher** is a powerful, open-source desktop tool designed to manage, validate, and export flashcards for Anki. It completely eliminates tabulation errors, prevents duplicate words, and allows you to stage your cards using custom Note Types before importing them into Anki.
@@ -31,6 +14,23 @@ Built with **Python** and **PySide6**, PolyMesher is cross-platform, portable, a
 - **Duplicate Filtering:** Choose to filter duplicates by Category, Globally, or not at all.
 - **Full Cards Database:** Optionally save the entire card content (not just the first word) into space-level databases for future export/import.
 - **Portable & Safe:** All JSON writes are atomic (crash-safe). App data is stored right next to the executable.
+
+## 📸 Screenshots
+
+**Main Workspace & Raw Text Editor**
+(<a href="screenshots/main_ui.png" target="_blank">
+  <img src="screenshots/main_ui.png" alt="Card Editor" width="800">
+</a>)
+
+**Visual Card Editor (Catches Missing Tabs & Overflow)**
+(<a href="screenshots/card_editor.png" target="_blank">
+  <img src="screenshots/card_editor.png" alt="Card Editor" width="800">
+</a>)
+
+**Node-Based Note Type Linker**
+(<a href="screenshots/node_linker.png" target="_blank">
+  <img src="screenshots/node_linker.png" alt="Card Editor" width="800">
+</a>)
 
 ## 🚀 Getting Started (For Users)
 
