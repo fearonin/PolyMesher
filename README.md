@@ -69,6 +69,22 @@ pip install pyinstaller
 pyinstaller PolyMesher.spec
 ```
 
+## 📱 The Poly Ecosystem
+
+**PolyMesher** is your desktop command center for Anki preparation. But how do you capture words when you are away from your PC?
+
+Meet **[AnEn](https://github.com/fearonin/AnEn)** — the seamless Android vocabulary saver.
+
+### Why use both?
+*   **PolyMesher (Desktop):** The heavy lifter. It catches AI-generated formatting errors, ensures exact tab alignments, manages custom Note Types, and exports flawless `.txt` files for Anki.
+*   **AnEn (Mobile):** The field worker. It provides a non-intrusive overlay on your Android phone to quickly save words while reading books, browsing, or using e-readers.
+
+**The Workflow:**
+1. Capture words on the go using **AnEn** on your Android device.
+2. Export the file and transfer it to your PC.
+3. Import the file into **PolyMesher** to validate structures, check for duplicate words, and visually edit your cards.
+4. Export the final, perfectly formatted file and drop it straight into Anki.
+
 ## 📄 License
 
 This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See the `LICENSE` file for more details.
