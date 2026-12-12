@@ -13,9 +13,9 @@ class PolyMesherService:
         self.paths = PathManager(profile_dir)
         self.config = ConfigManager(self.paths)
         self.database = DatabaseManager(self.paths)
-        self.exporter = TsvExporter(self.paths, self.database)
+        self.settings = SettingsManager(self.paths) # <--- Loaded FIRST
+        self.exporter = TsvExporter(self.paths, self.database, self.settings) # <--- Then passed
         self.backup = BackupManager(self.paths, self.config, self.database)
-        self.settings = SettingsManager(self.paths)
         self.notetypes = NoteTypeManager(self.paths)
         self._tree = self.config.load()
 
@@ -128,13 +128,13 @@ class PolyMesherService:
         merge = self.settings.get("mergeOverflowIntoLastField", False)
         return self.exporter.export(space, cat, src, text, filter_mode, fields, merge)
 
-    def export_database(self, path, tree_filter=None, with_metadata=True):
-        return self.backup.export(path, tree_filter, with_metadata)
+    def export_database(self, path, tree_filter=None, with_metadata=True, full_cards=False):
+        return self.backup.export(path, tree_filter, with_metadata, full_cards)
 
     def inspect_backup(self, path): return self.backup.inspect(path)
 
-    def import_database(self, path, replace=False):
-        stats = self.backup.import_file(path, replace)
+    def import_database(self, path, replace=False, full_cards=False):
+        stats = self.backup.import_file(path, replace, full_cards)
         self._tree = self.config.load()
         return stats
 

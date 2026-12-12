@@ -1,6 +1,7 @@
 import os
 import ctypes
 import sys
+import subprocess
 from datetime import datetime
 from PySide6.QtCore import Qt, QProcess
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QGuiApplication, QPalette
@@ -93,17 +94,6 @@ class PolyMesherWindow(QMainWindow):
         add_src_btn = QPushButton("➕ Add Source")
         add_src_btn.setStyleSheet(f"background-color: #3498db; {btn_style}")
         add_src_btn.clicked.connect(self._on_add_source)
-        top_layout.addWidget(add_src_btn)
-
-        import_btn = QPushButton("📥 Import Data")
-        import_btn.setStyleSheet(f"background-color: #8e44ad; {btn_style}")
-        import_btn.clicked.connect(self._on_import)
-        top_layout.addWidget(import_btn)
-
-        export_btn = QPushButton("📤 Export Data")
-        export_btn.setStyleSheet(f"background-color: #16a085; {btn_style}")
-        export_btn.clicked.connect(self._on_export)
-        top_layout.addWidget(export_btn)
 
         top_layout.addStretch()
         outer.addWidget(top_bar)
@@ -226,8 +216,29 @@ class PolyMesherWindow(QMainWindow):
         if dlg.exec() == 2: # Custom code for restart
             if self.lock_file:
                 self.lock_file.unlock()
-            # QProcess launches the new instance safely without breaking the venv
-            QProcess.startDetached(sys.executable, sys.argv)
+            
+            if getattr(sys, 'frozen', False):
+                # 1. Get the REAL exe path, not the temporary _MEI folder path
+                exe_path = os.path.abspath(sys.argv[0])
+                
+                # 2. Force PyInstaller to extract a fresh environment for the new process
+                env = os.environ.copy()
+                env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+                
+                # 3. Launch the new process completely detached from the old one
+                creation_flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+                subprocess.Popen(
+                    [exe_path],
+                    close_fds=True,
+                    env=env,
+                    creationflags=creation_flags
+                )
+            else:
+                # For running via python main.py
+                from PySide6.QtCore import QProcess
+                QProcess.startDetached(sys.executable, sys.argv)
+                
+            # 4. Quit the current app cleanly
             QApplication.quit()
 
     def _on_manage_notetypes(self):
@@ -450,7 +461,7 @@ class PolyMesherWindow(QMainWindow):
         
         mode = "global" if self.radio_global.isChecked() else ("category" if self.radio_category.isChecked() else "none")
         
-        # FIX: Get text from the active editor (Raw text OR Card editor)
+        # Get text from whichever editor is currently active
         if self.editor_stack.currentIndex() == 1:
             text = self.card_editor.get_raw_text()
         else:
@@ -459,20 +470,20 @@ class PolyMesherWindow(QMainWindow):
         try:
             result = self.service.generate_tsv(self.active_space, self.active_cat, self.active_source, text, mode)
         except Exception as exc:
-            QMessageBox.critical(self, "Error", str(exc)); return
+            QMessageBox.critical(self, "Error", str(exc))
+            return
         
-        # FIX: Safely handle path display to prevent crash
-        try:
-            rel = os.path.relpath(result.file_path, self.service.paths.base_dir)
-            display_path = f".{os.sep}{rel}"
-        except ValueError:
-            display_path = result.file_path
-            
+        # 1. Show the success message FIRST
         msg = f"Added: {result.added} new word(s)"
-        if result.skipped: msg += f"\nSkipped: {result.skipped} duplicate(s)"
-        QMessageBox.information(self, "Export Successful!", f"Path: {self.active_space} ➔ {self.active_cat} ➔ {self.active_source}\n{msg}\n\nFile saved to:\n{display_path}")
+        if result.skipped: 
+            msg += f"\nSkipped: {result.skipped} duplicate(s)"
+            
+        QMessageBox.information(
+            self, "Export Successful!", 
+            f"Path: {self.active_space} ➔ {self.active_cat} ➔ {self.active_source}\n\n{msg}\n\nFile saved to:\n{result.file_path}"
+        )
         
-        # Clear both editors on success
+        # 2. Wipe the editors AFTER the message box is closed
         self.text_area.clear()
         self.card_editor.setRowCount(0)
 

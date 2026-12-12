@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Optional, Set
 from .database import DatabaseManager
 from .storage import PathManager
+from .settings import SettingsManager
 
 @dataclass
 class ExportResult:
@@ -13,9 +14,10 @@ class ExportResult:
     skipped: int
 
 class TsvExporter:
-    def __init__(self, paths: PathManager, database: DatabaseManager):
+    def __init__(self, paths: PathManager, database: DatabaseManager, settings: SettingsManager):
         self.paths = paths
         self.database = database
+        self.settings = settings
 
     def export(self, space: str, cat: str, src: str, text: str, filter_mode: str,
                fields: list = None, merge_overflow: bool = False) -> ExportResult:
@@ -63,6 +65,20 @@ class TsvExporter:
             existing.update(new_words)
             if filter_mode == "global": self.database.save_global(existing)
             else: self.database.save_category(space, cat, src, existing)
+
+        # --- NEW: Save full cards if enabled ---
+        if self.settings.get("storeFullCards"):
+            full_cards = self.database.load_full_cards(space)
+            existing_set = set(full_cards)
+            new_cards_added = False
+            for line in filtered_lines:
+                if line.strip() and line not in existing_set:
+                    full_cards.append(line)
+                    existing_set.add(line)
+                    new_cards_added = True
+            if new_cards_added:
+                self.database.save_full_cards(space, full_cards)
+        # ---------------------------------------
 
         today = datetime.now().strftime("%Y-%m-%d")
         file_name = f"{src}_{today}_№{current_index}.txt"

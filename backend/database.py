@@ -1,4 +1,4 @@
-from typing import Set
+from typing import Set, List
 from .storage import PathManager, atomic_json_read, atomic_json_write
 
 class DatabaseManager:
@@ -16,6 +16,15 @@ class DatabaseManager:
 
     def save_global(self, words: Set[str]) -> None:
         self._save_set(self.paths.global_db_path, words)
+
+    # --- NEW METHODS FOR FULL CARDS ---
+    def load_full_cards(self, space: str) -> List[str]:
+        raw = atomic_json_read(self.paths.full_cards_db_path(space))
+        return raw if isinstance(raw, list) else []
+
+    def save_full_cards(self, space: str, cards: List[str]) -> None:
+        atomic_json_write(self.paths.full_cards_db_path(space), cards, indent=2)
+    # ----------------------------------
 
     @staticmethod
     def _load_set(path: str) -> Set[str]:

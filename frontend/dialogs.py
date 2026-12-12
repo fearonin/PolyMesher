@@ -102,6 +102,11 @@ class ImportDialog(QDialog):
         self.meta_check.toggled.connect(self._on_meta_toggled)
         layout.addWidget(self.meta_check)
 
+        self.full_cards_check = QCheckBox("File contains full cards")
+        self.full_cards_check.setVisible(self.service.settings.get("storeFullCards", False))
+        self.full_cards_check.toggled.connect(self._on_meta_toggled)
+        layout.addWidget(self.full_cards_check)
+
         self.target_group = QWidget()
         form = QFormLayout(self.target_group)
         form.setContentsMargins(0, 0, 0, 0)
@@ -163,13 +168,27 @@ class ImportDialog(QDialog):
         self._update_preview()
 
     def _on_meta_toggled(self, checked: bool):
-        self.target_group.setVisible(not checked)
+        show_target = not self.meta_check.isChecked() and not self.full_cards_check.isChecked()
+        self.target_group.setVisible(show_target)
         self._update_preview()
 
     def _update_preview(self):
         if not self._file_path:
             self.preview.setText("Choose a file to see a preview.")
             return
+        
+        if self.full_cards_check.isChecked():
+            try:
+                import json
+                with open(self._file_path, "r", encoding="utf-8") as f: data = json.load(f)
+                if "full_cards" in data:
+                    cards = sum(len(c) for c in data["full_cards"].values())
+                    self.preview.setText(f"<b>Full Cards Import</b><br>Total Cards: {cards}")
+                else:
+                    self.preview.setText("⚠ Not a valid full cards export file.")
+            except Exception as exc: self.preview.setText(f"⚠ Cannot parse file: {exc}")
+            return
+
         if self.meta_check.isChecked():
             try:
                 info = self.service.inspect_backup(self._file_path)
@@ -196,9 +215,17 @@ class ImportDialog(QDialog):
             QMessageBox.warning(self, "Warning", "Select a file first.")
             return
         try:
-            if self.meta_check.isChecked():
+            # 1. Check if they are importing FULL CARDS
+            if self.full_cards_check.isChecked():
+                stats = self.service.import_database(self._file_path, replace=False, full_cards=True)
+                QMessageBox.information(self, "Import Complete", f"Imported full cards.<br>Total cards processed: {stats.words}")
+                
+            # 2. Check if they are importing standard metadata
+            elif self.meta_check.isChecked():
                 stats = self.service.import_database(self._file_path, replace=False)
                 QMessageBox.information(self, "Import Complete", f"Recreated structure. Words: {stats.words}")
+                
+            # 3. Otherwise, standard word list import
             else:
                 space, cat, src = self.space_combo.currentText(), self.cat_combo.currentText(), self.src_combo.currentText()
                 if not (space and cat and src):
@@ -239,6 +266,11 @@ class ExportDialog(QDialog):
         self.meta_check.setChecked(True)
         self.meta_check.toggled.connect(self._update_preview)
         layout.addWidget(self.meta_check)
+
+        self.full_cards_check = QCheckBox("Export full cards instead of words (if available)")
+        self.full_cards_check.setVisible(self.service.settings.get("storeFullCards", False))
+        self.full_cards_check.toggled.connect(self._update_preview)
+        layout.addWidget(self.full_cards_check)
 
         form = QFormLayout()
         self.space_combo = QComboBox()
@@ -321,6 +353,12 @@ class ExportDialog(QDialog):
         return f"polymesher_export_{stamp}.{ext}"
 
     def _update_preview(self):
+        # 1. If they checked Full Cards, show a different preview
+        if self.full_cards_check.isChecked():
+            self.preview.setText("<b>Export preview</b><br>Format: Full Cards Export<br>(Exports the entire card content)")
+            return
+            
+        # 2. Standard word count preview
         tree_filter = self._build_filter()
         selection = self.service.get_tree() if tree_filter is None else tree_filter
         word_count = sum(self.service.count_words(sp, ca, sr) for sp, cats in selection.items() for ca, srcs in cats.items() for sr in srcs)
@@ -334,11 +372,20 @@ class ExportDialog(QDialog):
             return
         tree_filter = self._build_filter()
         try:
-            stats = self.service.export_database(path, tree_filter=tree_filter, with_metadata=self.meta_check.isChecked())
+            stats = self.service.export_database(
+                path, 
+                tree_filter=tree_filter, 
+                with_metadata=self.meta_check.isChecked(),
+                full_cards=self.full_cards_check.isChecked()
+            )
         except Exception as exc:
             QMessageBox.critical(self, "Export Failed", str(exc))
             return
-        QMessageBox.information(self, "Export Complete", f"Saved to {path}<br>Words: {stats.words}<br>Metadata: {'Yes' if stats.metadata else 'No'}")
+        
+        if self.full_cards_check.isChecked():
+            QMessageBox.information(self, "Export Complete", f"Saved to {path}<br>Full cards exported: {stats.words}")
+        else:
+            QMessageBox.information(self, "Export Complete", f"Saved to {path}<br>Words: {stats.words}<br>Metadata: {'Yes' if stats.metadata else 'No'}")
         self.accept()
 
 class ManageNoteTypesDialog(QDialog):
@@ -358,9 +405,16 @@ class ManageNoteTypesDialog(QDialog):
         btn_layout = QVBoxLayout()
         add_btn = QPushButton("Create")
         add_btn.clicked.connect(self._on_add)
+        rename_btn = QPushButton("Rename")
+        rename_btn.clicked.connect(self._on_rename)
+        edit_btn = QPushButton("Edit Fields")
+        edit_btn.clicked.connect(self._on_edit)
         del_btn = QPushButton("Delete")
         del_btn.clicked.connect(self._on_delete)
+        
         btn_layout.addWidget(add_btn)
+        btn_layout.addWidget(rename_btn)
+        btn_layout.addWidget(edit_btn)
         btn_layout.addWidget(del_btn)
         layout.addLayout(btn_layout)
 
@@ -380,6 +434,33 @@ class ManageNoteTypesDialog(QDialog):
             self._refresh()
         except Exception as e:
             QMessageBox.warning(self, "Error", str(e))
+
+    def _on_rename(self):
+        item = self.list_widget.currentItem()
+        if not item: return
+        old = item.text().split(" (")[0]
+        new, ok = QInputDialog.getText(self, "Rename Note Type", "New name:", text=old)
+        if ok and new.strip() and new != old:
+            try:
+                self.service.notetypes.rename_type(old, new)
+                self._refresh()
+            except Exception as e:
+                QMessageBox.warning(self, "Error", str(e))
+
+    def _on_edit(self):
+        item = self.list_widget.currentItem()
+        if not item: return
+        name = item.text().split(" (")[0]
+        fields = self.service.notetypes.get_types().get(name, [])
+        fields_str = ", ".join(fields)
+        new_fields_str, ok = QInputDialog.getText(self, "Edit Fields", "Comma-separated fields:", text=fields_str)
+        if ok and new_fields_str.strip():
+            new_fields = [f.strip() for f in new_fields_str.split(",") if f.strip()]
+            try:
+                self.service.notetypes.update_fields(name, new_fields)
+                self._refresh()
+            except Exception as e:
+                QMessageBox.warning(self, "Error", str(e))
 
     def _on_delete(self):
         item = self.list_widget.currentItem()
@@ -546,6 +627,7 @@ class SettingsDialog(QDialog):
 
         self.cat_list = QListWidget()
         self.cat_list.addItem("Cards editor")
+        self.cat_list.addItem("Data")
         self.cat_list.setFixedWidth(180)
         self.cat_list.currentRowChanged.connect(self._on_cat_changed)
         content.addWidget(self.cat_list)
@@ -555,12 +637,8 @@ class SettingsDialog(QDialog):
         # --- Cards editor page ---
         page = QWidget()
         vbox = QVBoxLayout(page)
-        self.merge_check = QCheckBox(
-            "Merge overflow into the last field of the current note type"
-        )
-        self.merge_check.setChecked(
-            self.service.settings.get("mergeOverflowIntoLastField", False)
-        )
+        self.merge_check = QCheckBox("Merge overflow into the last field of the current note type")
+        self.merge_check.setChecked(self.service.settings.get("mergeOverflowIntoLastField", False))
         vbox.addWidget(self.merge_check)
         helper = QLabel("When off, extra pasted columns are discarded on export.")
         helper.setStyleSheet("color: gray;")
@@ -569,12 +647,23 @@ class SettingsDialog(QDialog):
         vbox.addStretch()
         self.stack.addWidget(page)
 
+        # --- Data page ---
+        data_page = QWidget()
+        data_layout = QVBoxLayout(data_page)
+        self.full_cards_check = QCheckBox("Store full cards (saves all fields, not just first word)")
+        self.full_cards_check.setChecked(self.service.settings.get("storeFullCards", False))
+        data_layout.addWidget(self.full_cards_check)
+        data_helper = QLabel("If active, the app saves the entire card into a space-level database.")
+        data_helper.setStyleSheet("color: gray;")
+        data_helper.setWordWrap(True)
+        data_layout.addWidget(data_helper)
+        data_layout.addStretch()
+        self.stack.addWidget(data_page)
+
         content.addWidget(self.stack, stretch=1)
         outer.addLayout(content)
 
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.Ok | QDialogButtonBox.Apply | QDialogButtonBox.Cancel
-        )
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Apply | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self._on_ok)
         buttons.rejected.connect(self.reject)
         buttons.button(QDialogButtonBox.Apply).clicked.connect(self._on_apply)
@@ -586,9 +675,8 @@ class SettingsDialog(QDialog):
         self.stack.setCurrentIndex(max(0, row))
 
     def _on_apply(self):
-        self.service.settings.set(
-            "mergeOverflowIntoLastField", self.merge_check.isChecked()
-        )
+        self.service.settings.set("mergeOverflowIntoLastField", self.merge_check.isChecked())
+        self.service.settings.set("storeFullCards", self.full_cards_check.isChecked())
 
     def _on_ok(self):
         self._on_apply()

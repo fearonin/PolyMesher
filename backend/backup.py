@@ -49,12 +49,39 @@ class BackupManager:
         self.config = config
         self.database = database
 
-    def export(self, path: str, tree_filter: Optional[Dict[str, Dict[str, List[str]]]] = None, with_metadata: bool = True) -> ExportStats:
+    def export(self, path: str, tree_filter: Optional[Dict[str, Dict[str, List[str]]]] = None, with_metadata: bool = True, full_cards: bool = False) -> ExportStats:
         if tree_filter is None:
             tree_filter = self.config.load()
             include_global = True
         else:
             include_global = False
+
+        # --- NEW: FULL CARDS EXPORT ---
+        if full_cards:
+            data = {
+                "app": APP_NAME,
+                "format_version": BACKUP_FORMAT_VERSION,
+                "type": "poly_mesher_full_cards_export",
+                "exported_at": datetime.now().isoformat(timespec="seconds"),
+                "tree_structure": tree_filter,
+                "full_cards": {}
+            }
+            total_cards = 0
+            for space, cats in tree_filter.items():
+                cards = self.database.load_full_cards(space)
+                if cards:
+                    data["full_cards"][space] = cards
+                    total_cards += len(cards)
+            
+            atomic_json_write(path, data, indent=2)
+            return ExportStats(
+                spaces=len(tree_filter),
+                sources=sum(len(srcs) for cats in tree_filter.values() for srcs in cats.values()),
+                words=total_cards,
+                metadata=True,
+                file_path=path
+            )
+        # ------------------------------
 
         category_dbs = {}
         for space, cats in tree_filter.items():
@@ -142,7 +169,31 @@ class BackupManager:
             global_db=data.get("global_db", [])
         )
 
-    def import_file(self, path, replace=False):
+    def import_file(self, path: str, replace=False, full_cards=False):
+        data = atomic_json_read(path)
+        if not isinstance(data, dict): raise ValueError("Not a valid PolyMesher export file.")
+
+        # --- NEW: FULL CARDS IMPORT ---
+        if full_cards:
+            if "full_cards" not in data:
+                raise ValueError("Not a valid Full Cards export file.")
+            
+            total_cards = 0
+            for space, cards in data["full_cards"].items():
+                if not isinstance(cards, list): continue
+                if replace:
+                    self.database.save_full_cards(space, cards)
+                    total_cards += len(cards)
+                else:
+                    existing = set(self.database.load_full_cards(space))
+                    new_cards = [c for c in cards if isinstance(c, str)]
+                    existing.update(new_cards)
+                    self.database.save_full_cards(space, list(existing))
+                    total_cards += len(new_cards)
+            
+            return BackupStats(spaces=len(data["full_cards"]), categories=0, sources=0, words=total_cards, global_words=0)
+        # ------------------------------
+
         info = self.inspect(path)
         if replace:
             self._clear_all_databases()

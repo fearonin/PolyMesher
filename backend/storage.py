@@ -48,6 +48,9 @@ class PathManager:
     def category_db_path(self, space: str, cat: str, src: str) -> str:
         return os.path.join(self.source_dir(space, cat, src), self.CATEGORY_DB_FILE)
 
+    def full_cards_db_path(self, space: str) -> str:
+        return os.path.join(self.space_dir(space), "full_cards_db.json")
+
     def ensure_space_dir(self, space: str) -> str:
         path = self.space_dir(space)
         os.makedirs(path, exist_ok=True)

@@ -53,3 +53,20 @@ class NoteTypeManager:
         if space in self._links["Spaces"]:
             return self._links["Spaces"][space]
         return ""
+
+    def rename_type(self, old_name: str, new_name: str):
+        if old_name not in self._types: raise ValueError("Not found")
+        new_name = new_name.strip().replace(" ", "_")
+        if not new_name: raise ValueError("Name required")
+        self._types[new_name] = self._types.pop(old_name)
+        for k in list(self._links["Spaces"].keys()):
+            if self._links["Spaces"][k] == old_name: self._links["Spaces"][k] = new_name
+        for k in list(self._links["Sources"].keys()):
+            if self._links["Sources"][k] == old_name: self._links["Sources"][k] = new_name
+        self.save_types()
+        self.save_links()
+
+    def update_fields(self, name: str, fields: list):
+        if name in self._types:
+            self._types[name] = fields
+            self.save_types()
