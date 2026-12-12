@@ -1,41 +1,62 @@
-# PolyMesher
+# 🧩 PolyMesher
 
-A PySide6 desktop app for managing language learning vocabulary sources.
-Organises data in a **language → source** hierarchy and exports Anki-compatible
-5-field `.tsv` files, with per-category or global duplicate filtering.
+**PolyMesher** is a powerful, open-source desktop tool designed to manage, validate, and export flashcards for Anki. It completely eliminates tabulation errors, prevents duplicate words, and allows you to stage your cards using custom Note Types before importing them into Anki.
 
-## Architecture
+Built with **Python** and **PySide6**, PolyMesher is cross-platform, portable, and features a beautiful dark/light theme.
 
-```
-main.py
-├── backend/   (no PySide6 imports — testable in isolation)
-│   ├── storage.py    PathManager + crash-safe JSON I/O
-│   ├── config.py     language → source tree
-│   ├── database.py   per-category + global word sets
-│   ├── exporter.py   TSV generation + dedup + file rotation
-│   ├── backup.py     full backup/restore
-│   └── service.py    single facade used by the frontend
-└── frontend/  (PySide6 only)
-    └── main_window.py
-```
+## ✨ Features
 
-## Setup
+- **Multi-Profile Support:** Keep your personal decks, your friend's decks, and your alt accounts completely isolated in separate folders.
+- **Anki Note Types:** Create custom Note Types and define their fields manually (no complex Anki imports needed).
+- **Visual Node Linker:** A drag-and-drop node graph to link your Note Types to specific Spaces or Sources (Source overrides Space).
+- **Visual Card Editor:** Toggle between Raw Text and a Visual Grid. Instantly highlights missing fields (Red) or extra tabs (Orange).
+- **Smart Export Normalization:** Automatically merges overflow columns into the last field or truncates them, ensuring Anki receives perfect tab-separated data.
+- **Duplicate Filtering:** Choose to filter duplicates by Category, Globally, or not at all.
+- **Full Cards Database:** Optionally save the entire card content (not just the first word) into space-level databases for future export/import.
+- **Portable & Safe:** All JSON writes are atomic (crash-safe). App data is stored right next to the executable.
+
+## 🚀 Getting Started (For Users)
+
+1. Go to the **Releases** page and download the latest `PolyMesher.exe`.
+2. Put the `.exe` in a folder where you want to keep your data (e.g., `E:\Apps\PolyMesher\`).
+3. Run the app. It will automatically create a `Profiles` folder next to the `.exe`.
+4. Go to **File -> Switch Profile** to create a new profile for yourself or friends.
+5. Start adding Spaces, Categories, and Sources!
+
+## 🛠️ Building from Source (For Developers)
+
+Ensure you have Python 3.10+ installed.
 
 ```bash
-python -m venv .venv
-# Linux / macOS
-source .venv/bin/activate
-# Windows (PowerShell)
-.venv\Scripts\Activate.ps1
+# Clone the repository
+git clone https://github.com/yourusername/PolyMesher.git
+cd PolyMesher
 
+# Create a virtual environment
+python -m venv .venv
+# Windows
+.venv\Scripts\activate
+# macOS/Linux
+source .venv/bin/activate
+
+# Install dependencies
 pip install -r requirements.txt
+
+# Run the app
 python main.py
 ```
 
-## Features
+To build the standalone `.exe`:
+```bash
+pip install pyinstaller
+pyinstaller PolyMesher.spec
+```
 
-- Add / delete languages and subcategories from a tree view
-- Three duplicate-filter modes: **none**, **category only**, **global**
-- File menu → **Export Database** / **Import Database** (merge or replace-all)
-- Crash-safe: every JSON write is atomic (`*.tmp` + `os.replace`)
-- Shortcuts: `Ctrl+E` export, `Ctrl+I` import, `Ctrl+Q` quit
+## 📄 License
+
+This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See the `LICENSE` file for more details.
+
+## 🤝 Credits
+
+Created and maintained by **[fearonin]**.
+*Built with [PySide6](https://wiki.qt.io/Qt_for_Python).*

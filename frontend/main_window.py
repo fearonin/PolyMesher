@@ -94,6 +94,7 @@ class PolyMesherWindow(QMainWindow):
         add_src_btn = QPushButton("➕ Add Source")
         add_src_btn.setStyleSheet(f"background-color: #3498db; {btn_style}")
         add_src_btn.clicked.connect(self._on_add_source)
+        top_layout.addWidget(add_src_btn)
 
         top_layout.addStretch()
         outer.addWidget(top_bar)
@@ -511,4 +512,13 @@ class PolyMesherWindow(QMainWindow):
         self.statusBar().showMessage(f"Theme: {mode}")
 
     def _on_about(self) -> None:
-        QMessageBox.about(self, f"About {APP_NAME}", f"<h2>{APP_NAME}</h2><p>Vocabulary manager.</p>")
+        about_text = f"""
+        <h2>{APP_NAME} <span style="font-size: 14px; color: gray;">v1.0.0</span></h2>
+        <p>A vocabulary and flashcard manager for Anki.</p>
+        <p><b>Features:</b> Multi-profiles, Node-based Note Type linking, Visual Card Editor, and smart tab normalization.</p>
+        <br>
+        <p>Created by <b>fearonin</b></p>
+        <p>Licensed under the <b>GNU GPLv3</b></p>
+        <p><a href="https://github.com/fearonin/PolyMesher" style="color: #3498db;">Visit the GitHub Repository</a></p>
+        """
+        QMessageBox.about(self, f"About {APP_NAME}", about_text)
