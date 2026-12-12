@@ -29,7 +29,7 @@ Ensure you have Python 3.10+ installed.
 
 ```bash
 # Clone the repository
-git clone https://github.com/yourusername/PolyMesher.git
+git clone https://github.com/fearonin/PolyMesher.git
 cd PolyMesher
 
 # Create a virtual environment
@@ -58,5 +58,5 @@ This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
 
 ## 🤝 Credits
 
-Created and maintained by **[fearonin]**.
+Created and maintained by **fearonin**.
 *Built with [PySide6](https://wiki.qt.io/Qt_for_Python).*
