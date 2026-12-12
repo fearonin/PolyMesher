@@ -3,10 +3,11 @@ from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QMessageBox, QPushButton, QVBoxLayout, QWidget, QInputDialog,
-    QGraphicsScene, QGraphicsRectItem, QGraphicsView
+    QGraphicsView, QGraphicsScene, QGraphicsRectItem, QGraphicsLineItem,
+    QMenu, QStackedWidget
 )
-from PySide6.QtCore import Qt, QRectF
-from PySide6.QtGui import QBrush, QPen, QColor, QFont
+from PySide6.QtCore import Qt, QRectF, QLineF
+from PySide6.QtGui import QBrush, QPen, QColor, QFont, QFontMetrics
 
 ALL_LABEL = "All"
 
@@ -390,21 +391,53 @@ class ManageNoteTypesDialog(QDialog):
 
 
 class NodeItem(QGraphicsRectItem):
-    def __init__(self, text, is_type=False, target_id=""):
-        super().__init__(0, 0, 140, 40)
+    def __init__(self, text, is_type=False, target_id="", parent_dialog=None):
+        # Auto-calculate width based on text length
+        font = QFont("Arial", 10)
+        fm = QFontMetrics(font)
+        width = max(140, fm.horizontalAdvance(text) + 30)
+        
+        super().__init__(0, 0, width, 40)
+        self.parent_dialog = parent_dialog
+        self.is_type = is_type
+        self.target_id = target_id
+        self.text = text
+        
         self.setBrush(QBrush(QColor("#3498db" if is_type else "#2ecc71")))
-        self.setPen(QPen(Qt.black))
+        self.setPen(QPen(Qt.white, 2))
         self.setFlag(QGraphicsRectItem.ItemIsMovable)
         self.setFlag(QGraphicsRectItem.ItemIsSelectable)
-        self.text = text
-        self.target_id = target_id
-        self.is_type = is_type
-        self.links = []
 
     def paint(self, painter, option, widget):
-        super().paint(painter, option, widget)
+        # Draw background
+        painter.setBrush(self.brush())
+        painter.setPen(self.pen())
+        painter.drawRect(self.rect())
+
+        # Draw text
         painter.setPen(Qt.white)
+        painter.setFont(QFont("Arial", 10))
         painter.drawText(self.rect(), Qt.AlignCenter, self.text)
+
+    def mouseReleaseEvent(self, event):
+        # Logic for dropping a Note Type onto a Space/Source
+        if self.is_type and self.parent_dialog:
+            colliding_items = self.scene().collidingItems(self)
+            for item in colliding_items:
+                if isinstance(item, NodeItem) and not item.is_type:
+                    self.parent_dialog.create_link(self.text, item.target_id)
+                    break
+        super().mouseReleaseEvent(event)
+
+    def contextMenuEvent(self, event):
+        # Right-click on a Space/Source to remove its link
+        if not self.is_type and self.parent_dialog:
+            menu = QMenu()
+            remove_action = menu.addAction("❌ Remove Link")
+            action = menu.exec(event.screenPos())
+            if action == remove_action:
+                self.parent_dialog.remove_link(self.target_id)
+
 
 class NoteTypeLinkerDialog(QDialog):
     def __init__(self, service, parent=None):
@@ -415,29 +448,30 @@ class NoteTypeLinkerDialog(QDialog):
         self.scene = QGraphicsScene(self)
         self.scene.setBackgroundBrush(QBrush(QColor("#2b2b2b")))
         self.view = QGraphicsView(self.scene)
-        self.view.setRenderHint(self.view.renderHints())
         
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Drag a Note Type (Blue) and drop it onto a Space/Source (Green). Lines show the link."))
+        layout.addWidget(QLabel("Drag a Note Type (Blue) and drop it onto a Space/Source (Green). Right-click a green box to remove a link."))
         layout.addWidget(self.view)
         
         self._populate()
         
     def _populate(self):
         self.scene.clear()
+        
+        # 1. Add Note Types
         y_types = 50
         for nt_name in self.service.notetypes.get_types().keys():
-            item = NodeItem(nt_name, is_type=True)
+            item = NodeItem(nt_name, is_type=True, parent_dialog=self)
             item.setPos(50, y_types)
             self.scene.addItem(item)
             y_types += 60
 
+        # 2. Add Spaces and Sources
         y_targets = 50
         tree = self.service.get_tree()
-        links = self.service.notetypes.get_links()
         
         for space, cats in tree.items():
-            item = NodeItem(f"Space: {space}", target_id=space)
+            item = NodeItem(f"Space: {space}", target_id=space, parent_dialog=self)
             item.setPos(400, y_targets)
             self.scene.addItem(item)
             y_targets += 60
@@ -445,9 +479,117 @@ class NoteTypeLinkerDialog(QDialog):
             for cat, srcs in cats.items():
                 for src in srcs:
                     src_id = f"{space}/{cat}/{src}"
-                    item = NodeItem(f"Src: {src}", target_id=src_id)
+                    item = NodeItem(f"Src: {src}", target_id=src_id, parent_dialog=self)
                     item.setPos(650, y_targets)
                     self.scene.addItem(item)
                     y_targets += 60
         
         self.view.setSceneRect(self.scene.itemsBoundingRect())
+        self._draw_lines()
+
+    def create_link(self, notetype_name, target_id):
+        # If ID has slashes, it's a Source. Otherwise, it's a Space.
+        target_type = "Sources" if "/" in target_id else "Spaces"
+        self.service.notetypes.set_link(target_type, target_id, notetype_name)
+        self._draw_lines()
+
+    def remove_link(self, target_id):
+        target_type = "Sources" if "/" in target_id else "Spaces"
+        self.service.notetypes.set_link(target_type, target_id, None)
+        self._draw_lines()
+
+    def _draw_lines(self):
+        # Remove existing lines
+        for item in self.scene.items():
+            if isinstance(item, QGraphicsLineItem):
+                self.scene.removeItem(item)
+                
+        links = self.service.notetypes.get_links()
+        
+        # Map target IDs to their UI nodes
+        node_map = {}
+        nt_map = {}
+        for item in self.scene.items():
+            if isinstance(item, NodeItem):
+                if item.is_type:
+                    nt_map[item.text] = item
+                else:
+                    node_map[item.target_id] = item
+                
+        # Draw Source links (Red)
+        for src_id, nt_name in links.get("Sources", {}).items():
+            if src_id in node_map and nt_name in nt_map:
+                self._draw_line(nt_map[nt_name], node_map[src_id], QColor("#e74c3c"))
+
+        # Draw Space links (White)
+        for space_id, nt_name in links.get("Spaces", {}).items():
+            if space_id in node_map and nt_name in nt_map:
+                self._draw_line(nt_map[nt_name], node_map[space_id], QColor("#ffffff"))
+
+    def _draw_line(self, node1, node2, color):
+        p1 = node1.scenePos() + node1.rect().center()
+        p2 = node2.scenePos() + node2.rect().center()
+        line = QGraphicsLineItem(QLineF(p1, p2))
+        line.setPen(QPen(color, 2, Qt.DashLine))
+        line.setZValue(-1) # Send to back so it's behind the boxes
+        self.scene.addItem(line)
+
+class SettingsDialog(QDialog):
+    def __init__(self, service, parent=None):
+        super().__init__(parent)
+        self.service = service
+        self.setWindowTitle("Settings")
+        self.resize(640, 420)
+
+        outer = QVBoxLayout(self)
+        content = QHBoxLayout()
+
+        self.cat_list = QListWidget()
+        self.cat_list.addItem("Cards editor")
+        self.cat_list.setFixedWidth(180)
+        self.cat_list.currentRowChanged.connect(self._on_cat_changed)
+        content.addWidget(self.cat_list)
+
+        self.stack = QStackedWidget()
+
+        # --- Cards editor page ---
+        page = QWidget()
+        vbox = QVBoxLayout(page)
+        self.merge_check = QCheckBox(
+            "Merge overflow into the last field of the current note type"
+        )
+        self.merge_check.setChecked(
+            self.service.settings.get("mergeOverflowIntoLastField", False)
+        )
+        vbox.addWidget(self.merge_check)
+        helper = QLabel("When off, extra pasted columns are discarded on export.")
+        helper.setStyleSheet("color: gray;")
+        helper.setWordWrap(True)
+        vbox.addWidget(helper)
+        vbox.addStretch()
+        self.stack.addWidget(page)
+
+        content.addWidget(self.stack, stretch=1)
+        outer.addLayout(content)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.Ok | QDialogButtonBox.Apply | QDialogButtonBox.Cancel
+        )
+        buttons.accepted.connect(self._on_ok)
+        buttons.rejected.connect(self.reject)
+        buttons.button(QDialogButtonBox.Apply).clicked.connect(self._on_apply)
+        outer.addWidget(buttons)
+
+        self.cat_list.setCurrentRow(0)
+
+    def _on_cat_changed(self, row):
+        self.stack.setCurrentIndex(max(0, row))
+
+    def _on_apply(self):
+        self.service.settings.set(
+            "mergeOverflowIntoLastField", self.merge_check.isChecked()
+        )
+
+    def _on_ok(self):
+        self._on_apply()
+        self.accept()

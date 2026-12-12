@@ -17,22 +17,40 @@ class TsvExporter:
         self.paths = paths
         self.database = database
 
-    def export(self, space: str, cat: str, src: str, text: str, filter_mode: str) -> ExportResult:
+    def export(self, space: str, cat: str, src: str, text: str, filter_mode: str,
+               fields: list = None, merge_overflow: bool = False) -> ExportResult:
         if not text.strip(): raise ValueError("The text area is empty")
         target_folder = self.paths.ensure_source_dir(space, cat, src)
         current_index = self._next_index(target_folder, src)
-
+    
         existing: Optional[Set[str]] = None
         if filter_mode == "global": existing = self.database.load_global()
         elif filter_mode == "category": existing = self.database.load_category(space, cat, src)
-
+    
         filtered_lines = []
         new_words: Set[str] = set()
         skipped = 0
-
+        N = len(fields) if fields else 0
+    
         for line in text.splitlines():
             stripped = line.strip()
             if not stripped: continue
+    
+            # --- NEW: normalize columns against note type ---
+            if N:
+                parts = line.split("\t")
+                if len(parts) > N:
+                    if merge_overflow:
+                        extras = " ".join(p.strip() for p in parts[N:] if p.strip())
+                        merged = " ".join(x for x in (parts[N - 1], extras) if x)
+                        parts = parts[:N - 1] + [merged]
+                    else:
+                        parts = parts[:N]
+                elif len(parts) < N:
+                    parts = parts + [""] * (N - len(parts))
+                line = "\t".join(parts)
+            # --- end NEW ---
+    
             first_word = line.split("\t")[0].strip()
             if not first_word: continue
             if existing is not None and first_word in existing:

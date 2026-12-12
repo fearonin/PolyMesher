@@ -1,7 +1,7 @@
 import os
 from .storage import atomic_json_read, atomic_json_write
 
-DEFAULTS = {"theme": "system"}
+DEFAULTS = {"theme": "system", "mergeOverflowIntoLastField": False}
 
 class SettingsManager:
     def __init__(self, paths):

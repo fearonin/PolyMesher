@@ -123,7 +123,10 @@ class PolyMesherService:
             except OSError as exc: raise RuntimeError(f"Config updated, could not delete folder:\n{exc}")
 
     def generate_tsv(self, space, cat, src, text, filter_mode):
-        return self.exporter.export(space, cat, src, text, filter_mode)
+        nt_name = self.notetypes.get_active_notetype(space, cat, src)
+        fields = self.notetypes.get_types().get(nt_name, [])
+        merge = self.settings.get("mergeOverflowIntoLastField", False)
+        return self.exporter.export(space, cat, src, text, filter_mode, fields, merge)
 
     def export_database(self, path, tree_filter=None, with_metadata=True):
         return self.backup.export(path, tree_filter, with_metadata)

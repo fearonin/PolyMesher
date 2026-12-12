@@ -2,26 +2,30 @@ import os
 import ctypes
 import sys
 from datetime import datetime
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QProcess
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QGuiApplication, QPalette
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QComboBox, QFileDialog, QGroupBox, QHBoxLayout,
     QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox, QPushButton,
     QRadioButton, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
-    QSplitter, QStackedWidget, 
+    QStackedWidget
 )
 from backend.service import PolyMesherService
 from frontend.card_editor import CardEditorWidget
-from frontend.dialogs import ExportDialog, ImportDialog, ManageSpacesDialog, ManageNoteTypesDialog, NoteTypeLinkerDialog
-from frontend.theme import ThemeManager
 from frontend.profile_dialog import ProfileDialog
+from frontend.dialogs import (
+    ExportDialog, ImportDialog, ManageSpacesDialog, ManageNoteTypesDialog, SettingsDialog,
+)
+from frontend.node_editor import NoteTypeLinkerDialog
+from frontend.theme import ThemeManager
 
 APP_NAME = "PolyMesher"
 
 class PolyMesherWindow(QMainWindow):
-    def __init__(self, service: PolyMesherService):
+    def __init__(self, service: PolyMesherService, lock_file=None):
         super().__init__()
         self.service = service
+        self.lock_file = lock_file
         self.active_space = ""
         self.active_cat = ""
         self.active_source = ""
@@ -73,6 +77,7 @@ class PolyMesherWindow(QMainWindow):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
+        # --- TOP BAR ---
         top_bar = QWidget()
         top_bar.setStyleSheet("background-color: #34495e;")
         top_layout = QHBoxLayout(top_bar)
@@ -103,11 +108,13 @@ class PolyMesherWindow(QMainWindow):
         top_layout.addStretch()
         outer.addWidget(top_bar)
 
+        # --- MAIN LAYOUT ---
         main = QWidget()
         main_layout = QHBoxLayout(main)
         main_layout.setContentsMargins(10, 10, 10, 10)
         main_layout.setSpacing(10)
 
+        # Left Panel (Tree)
         left = QWidget()
         left.setFixedWidth(280)
         left_layout = QVBoxLayout(left)
@@ -126,12 +133,13 @@ class PolyMesherWindow(QMainWindow):
         left_layout.addWidget(self.tree)
         main_layout.addWidget(left)
 
+        # Right Panel (Editor & Tools)
         right = QWidget()
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(8)
 
-        # Top right toggle header
+        # Top right header (Status Label + Toggle Button)
         header_layout = QHBoxLayout()
         self.status_label = QLabel("Select a Source from the tree...")
         self.status_label.setStyleSheet("font-weight: bold; color: #2c3e50;")
@@ -144,10 +152,7 @@ class PolyMesherWindow(QMainWindow):
         header_layout.addWidget(self.toggle_btn)
         right_layout.addLayout(header_layout)
 
-        self.status_label = QLabel("Select a Source from the tree...")
-        self.status_label.setStyleSheet("font-weight: bold; color: #2c3e50;")
-        right_layout.addWidget(self.status_label)
-
+        # Filter Box
         filter_box = QGroupBox("Duplicate Filter")
         filter_layout = QHBoxLayout(filter_box)
         self.radio_none = QRadioButton("No filter")
@@ -161,22 +166,21 @@ class PolyMesherWindow(QMainWindow):
         filter_layout.addStretch()
         right_layout.addWidget(filter_box)
 
-        # Stacked widget for Text vs Card Editor
+        # Stacked widget for Raw Text vs Card Editor
         self.editor_stack = QStackedWidget()
+        
         self.text_area = QTextEdit()
         self.text_area.setAcceptRichText(False)
+        self.text_area.setLineWrapMode(QTextEdit.NoWrap)
+        self.text_area.setPlaceholderText("Paste lines here...")
+        
         self.card_editor = CardEditorWidget()
         
         self.editor_stack.addWidget(self.text_area)
         self.editor_stack.addWidget(self.card_editor)
         right_layout.addWidget(self.editor_stack, stretch=1)
 
-        self.text_area = QTextEdit()
-        self.text_area.setAcceptRichText(False)
-        self.text_area.setLineWrapMode(QTextEdit.NoWrap)
-        self.text_area.setPlaceholderText("Paste lines here...")
-        right_layout.addWidget(self.text_area, stretch=1)
-
+        # Generate Button
         self.generate_btn = QPushButton("GENERATE TXT FILE FOR SELECTED SOURCE")
         self.generate_btn.setEnabled(False)
         self.generate_btn.setStyleSheet("font-weight: bold; padding: 12px;")
@@ -214,6 +218,30 @@ class PolyMesherWindow(QMainWindow):
             self.toggle_btn.setText("Switch to Card Editor")
             self.toggle_btn.setStyleSheet("background-color: #e74c3c; color: white; font-weight: bold; padding: 4px 8px; border-radius: 4px;")
 
+    def _on_switch_profile(self):
+        base_dir = self.service.paths.profile_dir.split(os.sep + "Profiles")[0]
+        current = os.path.basename(self.service.paths.profile_dir)
+        dlg = ProfileDialog(base_dir, current, self)
+        
+        if dlg.exec() == 2: # Custom code for restart
+            if self.lock_file:
+                self.lock_file.unlock()
+            # QProcess launches the new instance safely without breaking the venv
+            QProcess.startDetached(sys.executable, sys.argv)
+            QApplication.quit()
+
+    def _on_manage_notetypes(self):
+        dlg = ManageNoteTypesDialog(self.service, self)
+        dlg.exec()
+
+    def _on_linker(self):
+        dlg = NoteTypeLinkerDialog(self.service, self)
+        dlg.exec()
+
+    def _on_settings(self):
+        dlg = SettingsDialog(self.service, self)
+        dlg.exec()
+        
     def _build_menu(self) -> None:
         menubar = self.menuBar()
         file_menu = menubar.addMenu("&File")
@@ -266,7 +294,14 @@ class PolyMesherWindow(QMainWindow):
 
         file_menu.addSeparator()
 
-        # --- Exit Button (at the very bottom) ---
+        # --- Settings Button
+        settings_action = QAction("⚙️ Settings…", self)
+        settings_action.setShortcut(QKeySequence.Preferences)
+        settings_action.triggered.connect(self._on_settings)
+        file_menu.addAction(settings_action)
+        file_menu.addSeparator()        
+
+        # --- Exit Button ---
         exit_action = QAction("Exit", self)
         exit_action.setShortcut(QKeySequence("Ctrl+Q"))
         exit_action.triggered.connect(self.close)
@@ -412,17 +447,35 @@ class PolyMesherWindow(QMainWindow):
         if not (self.active_space and self.active_cat and self.active_source):
             QMessageBox.warning(self, "Warning", "Select a source first!")
             return
+        
         mode = "global" if self.radio_global.isChecked() else ("category" if self.radio_category.isChecked() else "none")
-        text = self.text_area.toPlainText()
+        
+        # FIX: Get text from the active editor (Raw text OR Card editor)
+        if self.editor_stack.currentIndex() == 1:
+            text = self.card_editor.get_raw_text()
+        else:
+            text = self.text_area.toPlainText()
+
         try:
             result = self.service.generate_tsv(self.active_space, self.active_cat, self.active_source, text, mode)
         except Exception as exc:
             QMessageBox.critical(self, "Error", str(exc)); return
-        rel = os.path.relpath(result.file_path, self.service.paths.base_dir)
+        
+        # FIX: Safely handle path display to prevent crash
+        try:
+            rel = os.path.relpath(result.file_path, self.service.paths.base_dir)
+            display_path = f".{os.sep}{rel}"
+        except ValueError:
+            display_path = result.file_path
+            
         msg = f"Added: {result.added} new word(s)"
         if result.skipped: msg += f"\nSkipped: {result.skipped} duplicate(s)"
-        QMessageBox.information(self, "Export Successful!", f"Path: {self.active_space} ➔ {self.active_cat} ➔ {self.active_source}\n{msg}\n\nFile saved to:\n.{os.sep}{rel}")
+        QMessageBox.information(self, "Export Successful!", f"Path: {self.active_space} ➔ {self.active_cat} ➔ {self.active_source}\n{msg}\n\nFile saved to:\n{display_path}")
+        
+        # Clear both editors on success
         self.text_area.clear()
+        self.card_editor.setRowCount(0)
+
 
     def _on_manage_spaces(self):
         dlg = ManageSpacesDialog(self.service, self)

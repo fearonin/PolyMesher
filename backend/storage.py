@@ -82,3 +82,19 @@ def atomic_json_read(path: str, default=None):
     try:
         with open(path, "r", encoding="utf-8") as f: return json.load(f)
     except (json.JSONDecodeError, OSError): return default
+
+def atomic_text_write(path: str, text: str) -> None:
+    parent = os.path.dirname(path) or "."
+    os.makedirs(parent, exist_ok=True)
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+        raise

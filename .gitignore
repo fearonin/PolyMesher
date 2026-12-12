@@ -33,3 +33,6 @@ global_db.json
 
 # Backups
 polymesher_backup_*.json
+
+#Profiles
+Profiles/
