@@ -8,10 +8,13 @@ from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QComboBox, QFileDialog, QGroupBox, QHBoxLayout,
     QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox, QPushButton,
     QRadioButton, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QSplitter, QStackedWidget, 
 )
 from backend.service import PolyMesherService
-from frontend.dialogs import ExportDialog, ImportDialog, ManageSpacesDialog
+from frontend.card_editor import CardEditorWidget
+from frontend.dialogs import ExportDialog, ImportDialog, ManageSpacesDialog, ManageNoteTypesDialog, NoteTypeLinkerDialog
 from frontend.theme import ThemeManager
+from frontend.profile_dialog import ProfileDialog
 
 APP_NAME = "PolyMesher"
 
@@ -128,6 +131,19 @@ class PolyMesherWindow(QMainWindow):
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(8)
 
+        # Top right toggle header
+        header_layout = QHBoxLayout()
+        self.status_label = QLabel("Select a Source from the tree...")
+        self.status_label.setStyleSheet("font-weight: bold; color: #2c3e50;")
+        header_layout.addWidget(self.status_label)
+        header_layout.addStretch()
+        
+        self.toggle_btn = QPushButton("Switch to Card Editor")
+        self.toggle_btn.setStyleSheet("background-color: #e74c3c; color: white; font-weight: bold; padding: 4px 8px; border-radius: 4px;")
+        self.toggle_btn.clicked.connect(self._toggle_editor)
+        header_layout.addWidget(self.toggle_btn)
+        right_layout.addLayout(header_layout)
+
         self.status_label = QLabel("Select a Source from the tree...")
         self.status_label.setStyleSheet("font-weight: bold; color: #2c3e50;")
         right_layout.addWidget(self.status_label)
@@ -145,6 +161,16 @@ class PolyMesherWindow(QMainWindow):
         filter_layout.addStretch()
         right_layout.addWidget(filter_box)
 
+        # Stacked widget for Text vs Card Editor
+        self.editor_stack = QStackedWidget()
+        self.text_area = QTextEdit()
+        self.text_area.setAcceptRichText(False)
+        self.card_editor = CardEditorWidget()
+        
+        self.editor_stack.addWidget(self.text_area)
+        self.editor_stack.addWidget(self.card_editor)
+        right_layout.addWidget(self.editor_stack, stretch=1)
+
         self.text_area = QTextEdit()
         self.text_area.setAcceptRichText(False)
         self.text_area.setLineWrapMode(QTextEdit.NoWrap)
@@ -161,13 +187,56 @@ class PolyMesherWindow(QMainWindow):
         outer.addWidget(main, stretch=1)
         self.statusBar().showMessage("Ready")
 
+    def _toggle_editor(self):
+        if not (self.active_space and self.active_cat and self.active_source):
+            QMessageBox.warning(self, "Warning", "Select a Source first!")
+            return
+            
+        nt_name = self.service.notetypes.get_active_notetype(self.active_space, self.active_cat, self.active_source)
+        
+        if self.editor_stack.currentIndex() == 0:
+            # Switch to Card Editor
+            if not nt_name:
+                QMessageBox.warning(self, "No Note Type", "Please link a Note Type to this Space/Source first via File -> Note Type Linker.")
+                return
+            fields = self.service.notetypes.get_types()[nt_name]
+            self.card_editor.load_data(self.text_area.toPlainText(), fields)
+            
+            self.editor_stack.setCurrentIndex(1)
+            self.toggle_btn.setText("Switch to Raw Text")
+            self.toggle_btn.setStyleSheet("background-color: #2ecc71; color: white; font-weight: bold; padding: 4px 8px; border-radius: 4px;")
+        else:
+            # Switch to Raw Text
+            new_text = self.card_editor.get_raw_text()
+            self.text_area.setPlainText(new_text)
+            
+            self.editor_stack.setCurrentIndex(0)
+            self.toggle_btn.setText("Switch to Card Editor")
+            self.toggle_btn.setStyleSheet("background-color: #e74c3c; color: white; font-weight: bold; padding: 4px 8px; border-radius: 4px;")
+
     def _build_menu(self) -> None:
         menubar = self.menuBar()
         file_menu = menubar.addMenu("&File")
 
+        # --- PROFILES ---
+        profile_action = QAction("👤 Switch Profile...", self)
+        profile_action.triggered.connect(self._on_switch_profile)
+        file_menu.addAction(profile_action)
+        file_menu.addSeparator()
+
         manage_spaces = QAction("⚙️ Manage Spaces...", self)
         manage_spaces.triggered.connect(self._on_manage_spaces)
         file_menu.addAction(manage_spaces)
+        file_menu.addSeparator()
+
+        # --- NOTE TYPES ---
+        manage_nt = QAction("🗂️ Manage Note Types...", self)
+        manage_nt.triggered.connect(self._on_manage_notetypes)
+        file_menu.addAction(manage_nt)
+
+        linker_action = QAction("🔗 Note Type Linker...", self)
+        linker_action.triggered.connect(self._on_linker)
+        file_menu.addAction(linker_action)
         file_menu.addSeparator()
 
         export_action = QAction("💾 Export Database...", self)

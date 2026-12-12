@@ -2,8 +2,11 @@ from datetime import datetime
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
     QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-    QMessageBox, QPushButton, QVBoxLayout, QWidget, QInputDialog
+    QMessageBox, QPushButton, QVBoxLayout, QWidget, QInputDialog,
+    QGraphicsScene, QGraphicsRectItem, QGraphicsView
 )
+from PySide6.QtCore import Qt, QRectF
+from PySide6.QtGui import QBrush, QPen, QColor, QFont
 
 ALL_LABEL = "All"
 
@@ -336,3 +339,115 @@ class ExportDialog(QDialog):
             return
         QMessageBox.information(self, "Export Complete", f"Saved to {path}<br>Words: {stats.words}<br>Metadata: {'Yes' if stats.metadata else 'No'}")
         self.accept()
+
+class ManageNoteTypesDialog(QDialog):
+    def __init__(self, service, parent=None):
+        super().__init__(parent)
+        self.service = service
+        self.setWindowTitle("Manage Note Types")
+        self.resize(500, 400)
+        self._build_ui()
+        self._refresh()
+
+    def _build_ui(self):
+        layout = QHBoxLayout(self)
+        self.list_widget = QListWidget()
+        layout.addWidget(self.list_widget)
+        
+        btn_layout = QVBoxLayout()
+        add_btn = QPushButton("Create")
+        add_btn.clicked.connect(self._on_add)
+        del_btn = QPushButton("Delete")
+        del_btn.clicked.connect(self._on_delete)
+        btn_layout.addWidget(add_btn)
+        btn_layout.addWidget(del_btn)
+        layout.addLayout(btn_layout)
+
+    def _refresh(self):
+        self.list_widget.clear()
+        for name, fields in self.service.notetypes.get_types().items():
+            self.list_widget.addItem(f"{name} ({len(fields)} fields)")
+
+    def _on_add(self):
+        name, ok = QInputDialog.getText(self, "New Note Type", "Note Type Name (e.g., Basic, Vocab):")
+        if not ok or not name.strip(): return
+        fields_str, ok = QInputDialog.getText(self, "Fields", "Comma-separated fields (e.g., Front, Back, Example):")
+        if not ok or not fields_str.strip(): return
+        fields = [f.strip() for f in fields_str.split(",") if f.strip()]
+        try:
+            self.service.notetypes.add_type(name, fields)
+            self._refresh()
+        except Exception as e:
+            QMessageBox.warning(self, "Error", str(e))
+
+    def _on_delete(self):
+        item = self.list_widget.currentItem()
+        if not item: return
+        name = item.text().split(" (")[0]
+        if QMessageBox.question(self, "Confirm", f"Delete '{name}'?") == QMessageBox.Yes:
+            self.service.notetypes.delete_type(name)
+            self._refresh()
+
+
+class NodeItem(QGraphicsRectItem):
+    def __init__(self, text, is_type=False, target_id=""):
+        super().__init__(0, 0, 140, 40)
+        self.setBrush(QBrush(QColor("#3498db" if is_type else "#2ecc71")))
+        self.setPen(QPen(Qt.black))
+        self.setFlag(QGraphicsRectItem.ItemIsMovable)
+        self.setFlag(QGraphicsRectItem.ItemIsSelectable)
+        self.text = text
+        self.target_id = target_id
+        self.is_type = is_type
+        self.links = []
+
+    def paint(self, painter, option, widget):
+        super().paint(painter, option, widget)
+        painter.setPen(Qt.white)
+        painter.drawText(self.rect(), Qt.AlignCenter, self.text)
+
+class NoteTypeLinkerDialog(QDialog):
+    def __init__(self, service, parent=None):
+        super().__init__(parent)
+        self.service = service
+        self.setWindowTitle("Note Type Visual Linker")
+        self.resize(900, 600)
+        self.scene = QGraphicsScene(self)
+        self.scene.setBackgroundBrush(QBrush(QColor("#2b2b2b")))
+        self.view = QGraphicsView(self.scene)
+        self.view.setRenderHint(self.view.renderHints())
+        
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Drag a Note Type (Blue) and drop it onto a Space/Source (Green). Lines show the link."))
+        layout.addWidget(self.view)
+        
+        self._populate()
+        
+    def _populate(self):
+        self.scene.clear()
+        y_types = 50
+        for nt_name in self.service.notetypes.get_types().keys():
+            item = NodeItem(nt_name, is_type=True)
+            item.setPos(50, y_types)
+            self.scene.addItem(item)
+            y_types += 60
+
+        y_targets = 50
+        tree = self.service.get_tree()
+        links = self.service.notetypes.get_links()
+        
+        for space, cats in tree.items():
+            item = NodeItem(f"Space: {space}", target_id=space)
+            item.setPos(400, y_targets)
+            self.scene.addItem(item)
+            y_targets += 60
+            
+            for cat, srcs in cats.items():
+                for src in srcs:
+                    src_id = f"{space}/{cat}/{src}"
+                    item = NodeItem(f"Src: {src}", target_id=src_id)
+                    item.setPos(650, y_targets)
+                    self.scene.addItem(item)
+                    y_targets += 60
+        
+        self.view.setSceneRect(self.scene.itemsBoundingRect())

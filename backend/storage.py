@@ -6,11 +6,13 @@ class PathManager:
     GLOBAL_DB_FILE = "global_db.json"
     SETTINGS_FILE = "settings.json"
     CATEGORY_DB_FILE = "db.json"
+    NOTETYPES_FILE = "note_types.json"
+    LINKS_FILE = "note_links.json"
 
-    def __init__(self, base_dir: str):
-        self.base_dir = os.path.abspath(base_dir)
-        self.data_dir = os.path.join(self.base_dir, "PolyMesher_Data")
-        self.spaces_dir = os.path.join(self.base_dir, "PolyMesher_Spaces")
+    def __init__(self, profile_dir: str):
+        self.profile_dir = os.path.abspath(profile_dir)
+        self.data_dir = os.path.join(self.profile_dir, "PolyMesher_Data")
+        self.spaces_dir = os.path.join(self.profile_dir, "PolyMesher_Spaces")
         os.makedirs(self.data_dir, exist_ok=True)
         os.makedirs(self.spaces_dir, exist_ok=True)
 
@@ -25,6 +27,14 @@ class PathManager:
     @property
     def settings_path(self) -> str:
         return os.path.join(self.data_dir, self.SETTINGS_FILE)
+
+    @property
+    def notetypes_path(self) -> str:
+        return os.path.join(self.data_dir, self.NOTETYPES_FILE)
+
+    @property
+    def links_path(self) -> str:
+        return os.path.join(self.data_dir, self.LINKS_FILE)
 
     def space_dir(self, space: str) -> str:
         return os.path.join(self.spaces_dir, space)
@@ -72,16 +82,3 @@ def atomic_json_read(path: str, default=None):
     try:
         with open(path, "r", encoding="utf-8") as f: return json.load(f)
     except (json.JSONDecodeError, OSError): return default
-
-def atomic_text_write(path: str, text: str) -> None:
-    parent = os.path.dirname(path) or "."
-    os.makedirs(parent, exist_ok=True)
-    tmp = path + ".tmp"
-    try:
-        with open(tmp, "w", encoding="utf-8") as f: f.write(text)
-        os.replace(tmp, path)
-    except Exception:
-        try:
-            if os.path.exists(tmp): os.remove(tmp)
-        except OSError: pass
-        raise

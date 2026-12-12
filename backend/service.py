@@ -1,20 +1,22 @@
 import os
 import shutil
-from .backup import BackupManager, ExportStats, BackupInfo
+from .backup import BackupManager
 from .config import ConfigManager
 from .database import DatabaseManager
-from .exporter import ExportResult, TsvExporter
+from .exporter import TsvExporter
 from .settings import SettingsManager
 from .storage import PathManager
+from .notetypes import NoteTypeManager
 
 class PolyMesherService:
-    def __init__(self, base_dir: str):
-        self.paths = PathManager(base_dir)
+    def __init__(self, profile_dir: str):
+        self.paths = PathManager(profile_dir)
         self.config = ConfigManager(self.paths)
         self.database = DatabaseManager(self.paths)
         self.exporter = TsvExporter(self.paths, self.database)
         self.backup = BackupManager(self.paths, self.config, self.database)
         self.settings = SettingsManager(self.paths)
+        self.notetypes = NoteTypeManager(self.paths)
         self._tree = self.config.load()
 
     def get_tree(self) -> dict: return self._tree
