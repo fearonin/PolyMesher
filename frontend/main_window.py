@@ -617,7 +617,7 @@ class PolyMesherWindow(QMainWindow):
 
     def _on_about(self) -> None:
         about_text = f"""
-        <h2>{APP_NAME} <span style="font-size: 14px; color: gray;">v1.1.0</span></h2>
+        <h2>{APP_NAME} <span style="font-size: 14px; color: gray;">v1.1.1</span></h2>
         <p>A vocabulary and flashcard manager for Anki.</p>
         <p><b>Features:</b> Multi-profiles, Node-based Note Type linking, Visual Card Editor, and smart tab normalization.</p>
         <br>

@@ -8,6 +8,8 @@ class PathManager:
     CATEGORY_DB_FILE = "db.json"
     NOTETYPES_FILE = "note_types.json"
     LINKS_FILE = "note_links.json"
+    FULL_CARDS_FILE = "full_cards.json"          
+    LEGACY_FULL_CARDS_FILE = "full_cards_db.json" 
 
     def __init__(self, profile_dir: str):
         self.profile_dir = os.path.abspath(profile_dir)
@@ -65,6 +67,13 @@ class PathManager:
         path = self.source_dir(space, cat, src)
         os.makedirs(path, exist_ok=True)
         return path
+
+    def source_full_cards_path(self, space: str, cat: str, src: str) -> str:
+        return os.path.join(self.source_dir(space, cat, src), self.FULL_CARDS_FILE)
+
+    def full_cards_db_path(self, space: str) -> str:
+        # Legacy (pre-1.1.1) Space-level file — only read during migration
+        return os.path.join(self.space_dir(space), self.LEGACY_FULL_CARDS_FILE)
 
 def atomic_json_write(path: str, data, indent: int = 2) -> None:
     parent = os.path.dirname(path) or "."

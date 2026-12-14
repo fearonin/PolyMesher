@@ -173,42 +173,33 @@ class ImportDialog(QDialog):
         self._update_preview()
 
     def _update_preview(self):
-        if not self._file_path:
-            self.preview.setText("Choose a file to see a preview.")
-            return
-        
         if self.full_cards_check.isChecked():
-            try:
-                import json
-                with open(self._file_path, "r", encoding="utf-8") as f: data = json.load(f)
-                if "full_cards" in data:
-                    cards = sum(len(c) for c in data["full_cards"].values())
-                    self.preview.setText(f"<b>Full Cards Import</b><br>Total Cards: {cards}")
-                else:
-                    self.preview.setText("⚠ Not a valid full cards export file.")
-            except Exception as exc: self.preview.setText(f"⚠ Cannot parse file: {exc}")
+            tree_filter = self._build_filter()
+            selection = self.service.get_tree() if tree_filter is None else tree_filter
+            card_count = sum(
+                self.service.count_full_cards(sp, ca, sr)
+                for sp, cats in selection.items()
+                for ca, srcs in cats.items()
+                for sr in srcs
+            )
+            self.preview.setText(
+                f"<b>Export preview</b><br>Format: Full Cards Export<br>"
+                f"Total Cards: <b>{card_count}</b>"
+            )
             return
 
-        if self.meta_check.isChecked():
-            try:
-                info = self.service.inspect_backup(self._file_path)
-                self.preview.setText(
-                    f"<b>Metadata file</b><br>Spaces: {info.spaces}<br>Categories: {info.categories}<br>"
-                    f"Sources: {info.sources}<br>Words: {info.category_words}"
-                )
-            except Exception as exc: self.preview.setText(f"⚠ Cannot parse metadata: {exc}")
-            return
-        space, cat, src = self.space_combo.currentText(), self.cat_combo.currentText(), self.src_combo.currentText()
-        if not (space and cat and src):
-            self.preview.setText("Select a full path (Space / Category / Source).")
-            return
-        try:
-            new, dup, total = self.service.preview_words(self._file_path, space, cat, src)
-            self.preview.setText(
-                f"<b>Word list</b><br>Unique words in file: {total}<br>"
-                f"Already in {space} / {cat} / {src}: {dup}<br>Will be added: <b>{new}</b>"
-            )
-        except Exception as exc: self.preview.setText(f"⚠ Cannot parse file: {exc}")
+        tree_filter = self._build_filter()
+        selection = self.service.get_tree() if tree_filter is None else tree_filter
+        word_count = sum(
+            self.service.count_words(sp, ca, sr)
+            for sp, cats in selection.items()
+            for ca, srcs in cats.items()
+            for sr in srcs
+        )
+        fmt = "with metadata" if self.meta_check.isChecked() else "plain word list"
+        self.preview.setText(
+            f"<b>Export preview</b><br>Format: {fmt}<br>Total Words: <b>{word_count}</b>"
+        )
 
     def _on_accept(self):
         if not self._file_path:
