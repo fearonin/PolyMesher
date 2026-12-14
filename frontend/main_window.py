@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QComboBox, QFileDialog, QGroupBox, QHBoxLayout,
     QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox, QPushButton,
     QRadioButton, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
-    QStackedWidget
+    QStackedWidget, QAbstractItemView, QShortcut
 )
 from backend.service import PolyMesherService
 from frontend.card_editor import CardEditorWidget
@@ -30,6 +30,7 @@ class PolyMesherWindow(QMainWindow):
         self.active_space = ""
         self.active_cat = ""
         self.active_source = ""
+        self._tree_clipboard = []
 
         self.theme_manager = ThemeManager(QApplication.instance())
         self.theme_manager.apply(service.settings.get("theme", "system"))
@@ -118,10 +119,22 @@ class PolyMesherWindow(QMainWindow):
 
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
+        self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.tree.setFocusPolicy(Qt.StrongFocus)
         self.tree.itemSelectionChanged.connect(self._on_tree_select)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._on_tree_context_menu)
         left_layout.addWidget(self.tree)
+
+        # Tree-only shortcuts so Ctrl+C/V/A do not affect text editors
+        for seq, handler in (
+            (QKeySequence.Copy, self._on_tree_copy),
+            (QKeySequence.Paste, self._on_tree_paste),
+            (QKeySequence.SelectAll, self._on_tree_select_all),
+        ):
+            sc = QShortcut(seq, self.tree)
+            sc.setContext(Qt.WidgetShortcut)
+            sc.activated.connect(handler)
         main_layout.addWidget(left)
 
         # Right Panel (Editor & Tools)
@@ -325,6 +338,7 @@ class PolyMesherWindow(QMainWindow):
         help_menu.addAction(about_action)
 
     def _refresh_space_selector(self):
+        self.service.sync_from_disk()
         current = self.space_combo.currentText()
         self.space_combo.blockSignals(True)
         self.space_combo.clear()
@@ -427,19 +441,110 @@ class PolyMesherWindow(QMainWindow):
 
     def _on_tree_context_menu(self, pos) -> None:
         item = self.tree.itemAt(pos)
-        if not item: return
+        if not item:
+            return
         data = item.data(0, Qt.UserRole) or {}
         space, cat, src = data.get("space", ""), data.get("cat", ""), data.get("src", "")
-        if not (space and cat): return
+        if not (space and cat):
+            return
         self.tree.setCurrentItem(item)
 
         menu = QMenu(self)
+        copy_action = menu.addAction("📋 Copy")
+        paste_action = menu.addAction("📥 Paste")
+        menu.addSeparator()
+        select_all_action = menu.addAction("☑️ Select All")
+        menu.addSeparator()
         rename_action = menu.addAction("✏️ Rename")
         menu.addSeparator()
         delete_action = menu.addAction("🗑️ Delete")
+
         chosen = menu.exec(self.tree.viewport().mapToGlobal(pos))
-        if chosen is rename_action: self._on_rename(space, cat, src)
-        elif chosen is delete_action: self._on_delete()
+        if chosen is copy_action:
+            self._on_tree_copy()
+        elif chosen is paste_action:
+            self._on_tree_paste()
+        elif chosen is select_all_action:
+            self._on_tree_select_all()
+        elif chosen is rename_action:
+            self._on_rename(space, cat, src)
+        elif chosen is delete_action:
+            self._on_delete()
+
+    def _on_tree_select_all(self) -> None:
+        """Select every category and source in the current Space."""
+        self.tree.clearSelection()
+        for i in range(self.tree.topLevelItemCount()):
+            cat_item = self.tree.topLevelItem(i)
+            cat_item.setSelected(True)
+            for j in range(cat_item.childCount()):
+                cat_item.child(j).setSelected(True)
+
+    def _on_tree_copy(self) -> None:
+        selected = self.tree.selectedItems()
+        if not selected:
+            return
+        clipboard = []
+        selected_cats = set()
+
+        # First pass: identify selected categories
+        for item in selected:
+            data = item.data(0, Qt.UserRole) or {}
+            space, cat, src = data.get("space", ""), data.get("cat", ""), data.get("src", "")
+            if space and cat and not src:
+                clipboard.append(("category", space, cat, ""))
+                selected_cats.add((space, cat))
+
+        # Second pass: identify selected sources not already covered by a selected category
+        for item in selected:
+            data = item.data(0, Qt.UserRole) or {}
+            space, cat, src = data.get("space", ""), data.get("cat", ""), data.get("src", "")
+            if space and cat and src:
+                if (space, cat) not in selected_cats:
+                    clipboard.append(("source", space, cat, src))
+
+        if clipboard:
+            self._tree_clipboard = clipboard
+            self.statusBar().showMessage(f"Copied {len(clipboard)} item(s)")
+
+    def _on_tree_paste(self) -> None:
+        if not self._tree_clipboard:
+            return
+        dest_space = self._get_current_space()
+        if not dest_space:
+            return
+
+        selected = self.tree.selectedItems()
+        dest_cat = ""
+        if selected:
+            data = selected[0].data(0, Qt.UserRole) or {}
+            if data.get("cat"):
+                dest_cat = data["cat"]
+
+        copied_count = 0
+        errors = []
+
+        for kind, src_space, src_cat, src_name in self._tree_clipboard:
+            try:
+                if kind == "category":
+                    if src_space == dest_space and src_cat in self.service.get_tree().get(dest_space, {}):
+                        # Copying a category into the same space: merge into existing
+                        self.service.copy_category(src_space, src_cat, dest_space)
+                    else:
+                        self.service.copy_category(src_space, src_cat, dest_space)
+                    copied_count += 1
+                elif kind == "source":
+                    target_cat = dest_cat if dest_cat else src_cat
+                    self.service.copy_source(src_space, src_cat, src_name, dest_space, target_cat)
+                    copied_count += 1
+            except Exception as exc:
+                errors.append(str(exc))
+
+        self._refresh_tree()
+        if errors:
+            QMessageBox.warning(self, "Paste Warnings", "\n".join(errors))
+        if copied_count:
+            self.statusBar().showMessage(f"Pasted {copied_count} item(s) into '{dest_space}'")
 
     def _on_rename(self, space: str, cat: str, src: str) -> None:
         if src:
@@ -513,7 +618,7 @@ class PolyMesherWindow(QMainWindow):
 
     def _on_about(self) -> None:
         about_text = f"""
-        <h2>{APP_NAME} <span style="font-size: 14px; color: gray;">v1.0.0</span></h2>
+        <h2>{APP_NAME} <span style="font-size: 14px; color: gray;">v1.1.0</span></h2>
         <p>A vocabulary and flashcard manager for Anki.</p>
         <p><b>Features:</b> Multi-profiles, Node-based Note Type linking, Visual Card Editor, and smart tab normalization.</p>
         <br>

@@ -53,7 +53,6 @@ class CardEditorWidget(QTableWidget):
             for col in range(self.columnCount()):
                 item = self.item(row, col)
                 parts.append(item.text() if item else "")
-            # trim trailing empty overflow cells only (keep N base fields)
             while len(parts) > self._base_count and parts[-1] == "":
                 parts.pop()
             lines.append("\t".join(parts))
@@ -62,7 +61,7 @@ class CardEditorWidget(QTableWidget):
     def get_base_field_count(self) -> int:
         return self._base_count
 
-    # ---- OVERFLOW OPERATIONS (column-level) ----
+    # ---- OVERFLOW OPERATIONS ----
 
     def delete_overflow_column(self, col: int):
         if col < self._base_count: return
@@ -72,20 +71,33 @@ class CardEditorWidget(QTableWidget):
 
     def merge_columns_into(self, source_cols: list, target_col: int) -> bool:
         """
-        Merge source_cols (left-to-right with spaces) into target_col.
-        Forbidden: merging two hardcoded fields together.
+        Append source_cols (left-to-right) into target_col with space separation.
+        Never overwrites existing target_col content.
         """
         hardcoded = [c for c in source_cols if c < self._base_count]
         if len(hardcoded) > 1:
             return False
 
         for row in range(self.rowCount()):
-            parts = []
-            for c in source_cols:
-                it = self.item(row, c)
-                parts.append((it.text() if it else "").strip())
-            merged = " ".join(p for p in parts if p)
             tgt = self.item(row, target_col)
+            target_text = (tgt.text() if tgt else "").strip()
+
+            source_parts = []
+            for c in source_cols:
+                if c == target_col:
+                    continue
+                it = self.item(row, c)
+                val = (it.text() if it else "").strip()
+                if val:
+                    source_parts.append(val)
+
+            # Append overflow to existing target text with space separation
+            combined_parts = []
+            if target_text:
+                combined_parts.append(target_text)
+            combined_parts.extend(source_parts)
+            merged = " ".join(combined_parts)
+
             if tgt is None:
                 tgt = QTableWidgetItem()
                 self.setItem(row, target_col, tgt)
@@ -103,7 +115,7 @@ class CardEditorWidget(QTableWidget):
         idx = self.indexAt(pos)
         if not idx.isValid(): return
         col = idx.column()
-        if col < self._base_count: return  # hardcoded columns: no actions
+        if col < self._base_count: return
 
         menu = QMenu(self)
         del_act = menu.addAction("🗑️ Delete this overflow column")
