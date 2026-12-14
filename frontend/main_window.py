@@ -4,12 +4,12 @@ import sys
 import subprocess
 from datetime import datetime
 from PySide6.QtCore import Qt, QProcess
-from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QGuiApplication, QPalette
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence, QGuiApplication, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QComboBox, QFileDialog, QGroupBox, QHBoxLayout,
     QInputDialog, QLabel, QMainWindow, QMenu, QMessageBox, QPushButton,
     QRadioButton, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
-    QStackedWidget, QAbstractItemView, QShortcut
+    QStackedWidget, QAbstractItemView
 )
 from backend.service import PolyMesherService
 from frontend.card_editor import CardEditorWidget
@@ -126,15 +126,18 @@ class PolyMesherWindow(QMainWindow):
         self.tree.customContextMenuRequested.connect(self._on_tree_context_menu)
         left_layout.addWidget(self.tree)
 
-        # Tree-only shortcuts so Ctrl+C/V/A do not affect text editors
+        # Keep shortcut references alive and scope them to the tree only
+        self._tree_shortcuts = []
         for seq, handler in (
-            (QKeySequence.Copy, self._on_tree_copy),
-            (QKeySequence.Paste, self._on_tree_paste),
-            (QKeySequence.SelectAll, self._on_tree_select_all),
+            (QKeySequence("Ctrl+C"), self._on_tree_copy),
+            (QKeySequence("Ctrl+V"), self._on_tree_paste),
+            (QKeySequence("Ctrl+A"), self._on_tree_select_all),
         ):
             sc = QShortcut(seq, self.tree)
-            sc.setContext(Qt.WidgetShortcut)
+            sc.setContext(Qt.ShortcutContext.WidgetShortcut)
             sc.activated.connect(handler)
+            self._tree_shortcuts.append(sc)
+
         main_layout.addWidget(left)
 
         # Right Panel (Editor & Tools)
@@ -143,7 +146,6 @@ class PolyMesherWindow(QMainWindow):
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(8)
 
-        # Top right header (Status Label + Toggle Button)
         header_layout = QHBoxLayout()
         self.status_label = QLabel("Select a Source from the tree...")
         self.status_label.setStyleSheet("font-weight: bold; color: #2c3e50;")
@@ -156,7 +158,6 @@ class PolyMesherWindow(QMainWindow):
         header_layout.addWidget(self.toggle_btn)
         right_layout.addLayout(header_layout)
 
-        # Filter Box
         filter_box = QGroupBox("Duplicate Filter")
         filter_layout = QHBoxLayout(filter_box)
         self.radio_none = QRadioButton("No filter")
@@ -170,7 +171,6 @@ class PolyMesherWindow(QMainWindow):
         filter_layout.addStretch()
         right_layout.addWidget(filter_box)
 
-        # Stacked widget for Raw Text vs Card Editor
         self.editor_stack = QStackedWidget()
         
         self.text_area = QTextEdit()
@@ -184,7 +184,6 @@ class PolyMesherWindow(QMainWindow):
         self.editor_stack.addWidget(self.card_editor)
         right_layout.addWidget(self.editor_stack, stretch=1)
 
-        # Generate Button
         self.generate_btn = QPushButton("GENERATE TXT FILE FOR SELECTED SOURCE")
         self.generate_btn.setEnabled(False)
         self.generate_btn.setStyleSheet("font-weight: bold; padding: 12px;")

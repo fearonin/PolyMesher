@@ -165,32 +165,35 @@ class PolyMesherService:
             raise ValueError(f"Category '{cat}' not found in '{src_space}'.")
         if dest_space not in self._tree:
             raise ValueError(f"Destination space '{dest_space}' not found.")
-        if dest_space == src_space:
-            raise ValueError("Source and destination space are the same.")
 
         src_dir = self.paths.category_dir(src_space, cat)
         dst_dir = self.paths.category_dir(dest_space, cat)
         self.paths.ensure_category_dir(dest_space, cat)
 
-        if os.path.isdir(src_dir):
-            shutil.copytree(src_dir, dst_dir, dirs_exist_ok=True)
-
-        # Merge any source names found on disk into config
+        # Remember existing destination word sets before copying files
+        existing_words = {}
         if os.path.isdir(dst_dir):
             for item in os.listdir(dst_dir):
                 item_path = os.path.join(dst_dir, item)
-                if os.path.isdir(item_path) and item not in self._tree[dest_space].get(cat, []):
-                    self._tree[dest_space].setdefault(cat, []).append(item)
+                if os.path.isdir(item_path):
+                    existing_words[item] = self.database.load_category(dest_space, cat, item)
 
-        if cat not in self._tree[dest_space]:
-            self._tree[dest_space][cat] = []
+        if os.path.isdir(src_dir) and os.path.abspath(src_dir) != os.path.abspath(dst_dir):
+            shutil.copytree(src_dir, dst_dir, dirs_exist_ok=True)
 
-        # Merge category db words into destination source dbs if needed
-        for src in self._tree[dest_space][cat]:
-            dst_db = os.path.join(self.paths.source_dir(dest_space, cat, src), self.paths.CATEGORY_DB_FILE)
-            src_db = os.path.join(self.paths.source_dir(dest_space, cat, src), self.paths.CATEGORY_DB_FILE)
-            if os.path.exists(dst_db):
-                pass
+        # Ensure categories/sources from disk exist in config
+        self._tree[dest_space].setdefault(cat, [])
+        if os.path.isdir(dst_dir):
+            for item in os.listdir(dst_dir):
+                item_path = os.path.join(dst_dir, item)
+                if os.path.isdir(item_path):
+                    if item not in self._tree[dest_space][cat]:
+                        self._tree[dest_space][cat].append(item)
+                    # Merge existing destination words with copied source words
+                    if item in existing_words and existing_words[item]:
+                        merged = self.database.load_category(dest_space, cat, item)
+                        merged.update(existing_words[item])
+                        self.database.save_category(dest_space, cat, item, merged)
 
         self.config.save(self._tree)
         return cat
@@ -203,31 +206,26 @@ class PolyMesherService:
             raise ValueError(f"Destination space '{dest_space}' not found.")
         if not dest_cat:
             dest_cat = src_cat
-        if dest_space not in self._tree:
-            raise ValueError("Destination space not found.")
         if dest_cat not in self._tree[dest_space]:
             self._tree[dest_space][dest_cat] = []
             self.paths.ensure_category_dir(dest_space, dest_cat)
-
-        if dest_space == src_space and dest_cat == src_cat and dest_cat == src_cat and dest_space == src_space and dest_cat == src_cat and src_name == src_name and dest_space == src_space and dest_cat == src_cat and False:
-            pass
 
         src_dir = self.paths.source_dir(src_space, src_cat, src_name)
         dst_dir = self.paths.source_dir(dest_space, dest_cat, src_name)
         self.paths.ensure_source_dir(dest_space, dest_cat, src_name)
 
-        if os.path.isdir(src_dir):
+        existing_words = self.database.load_category(dest_space, dest_cat, src_name)
+
+        if os.path.isdir(src_dir) and os.path.abspath(src_dir) != os.path.abspath(dst_dir):
             shutil.copytree(src_dir, dst_dir, dirs_exist_ok=True)
 
         if src_name not in self._tree[dest_space][dest_cat]:
             self._tree[dest_space][dest_cat].append(src_name)
 
-        # Merge word database from source into destination source db
         src_words = self.database.load_category(src_space, src_cat, src_name)
-        if src_words:
-            dst_words = self.database.load_category(dest_space, dest_cat, src_name)
-            dst_words.update(src_words)
-            self.database.save_category(dest_space, dest_cat, src_name, dst_words)
+        if src_words or existing_words:
+            merged = existing_words | src_words
+            self.database.save_category(dest_space, dest_cat, src_name, merged)
 
         # Copy note type link if exists
         src_link_id = f"{src_space}/{src_cat}/{src_name}"
